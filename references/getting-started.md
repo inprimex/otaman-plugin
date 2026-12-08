@@ -25,11 +25,18 @@ adopt later.
 ```bash
 # The install script fetches the latest cosign-signed release and sets up
 # the CLI, plugin tree, and hooks:
-curl -fsSL https://get.otaman.ai/ce | sudo bash
+curl -fsSL https://get.otaman.ai/ce | bash
 
 # Pin a specific release instead of latest:
-curl -fsSL https://get.otaman.ai/ce | sudo bash -s -- --otaman-release=v0.2.19
+curl -fsSL https://get.otaman.ai/ce | bash -s -- --otaman-release=v0.2.19
 ```
+
+No `sudo` needed: this walkthrough is the single-developer case, and the
+installer provisions only your own account. Setting up a shared host with
+per-tenant OS users instead? Use `sudo bash` — it's auto-detected from
+`EUID`, not a separate flag. See Persona A in the
+[launching-agents walkthrough](../walkthroughs/launching-agents.md) for
+that case.
 
 <details>
 <summary>Contributor / from-source install</summary>
