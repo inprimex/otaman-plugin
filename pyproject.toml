@@ -18,6 +18,19 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest>=7"]
 
+# ce-lint-standard: ruff is the single linter+formatter for CE repos, pinned
+# EXACT per F182 doctrine (no CI tooling drift). 0.16.9 is the fleet-wide
+# lockstep ruled by spec-agent 20261006T190653; core and cli adopted it the
+# same week and this repo was the laggard at 0.16.3.
+#
+# The number lives HERE and nowhere else. It used to live only in the CI
+# workflow, which meant a local `ruff` was whatever the machine happened to
+# have — mine was 0.16.9 while CI checked 0.16.3, so every lint I ran for a
+# day was against a different version than the gate. Lucky direction, same
+# defect class as any two-site constant.
+[dependency-groups]
+dev = ["ruff==0.16.9"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
