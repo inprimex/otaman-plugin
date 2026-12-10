@@ -39,11 +39,11 @@ contracts:
 
 observers:
   - role: cto-reviewer
-    triggers: [pr, spec-change, architecture-change]
+    triggers: [spec-change, architecture-change]
   - role: security
-    triggers: [pr, dependency-update, auth-change]
+    triggers: [dependency-update, auth-change]
   - role: compliance-officer
-    triggers: [pr, code-change]
+    triggers: [code-change]
 
 communication:
   bus_path: .agents/bus

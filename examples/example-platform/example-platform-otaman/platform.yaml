@@ -42,9 +42,9 @@ communication:
 # See: /otaman:review command and references/agent-roles.md
 observers:
   - role: cto-reviewer
-    triggers: [pr, spec-change, architecture-change]
+    triggers: [spec-change, architecture-change]
   - role: security
-    triggers: [pr, dependency-update, auth-change]
+    triggers: [dependency-update, auth-change]
 
 # Launcher profiles for selective tab launches
 profiles:

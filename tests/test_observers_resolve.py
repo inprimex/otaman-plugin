@@ -22,6 +22,7 @@ narrower shape).
 from __future__ import annotations
 
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -430,12 +431,28 @@ class TestTwoTwoTheVocabularyHasONEHome:
         assert "code fix, not a config change" in out.stderr
 
     def test_an_unemittable_kind_is_NAMED_rather_than_left_looking_healthy(self):
-        """D4/D5: `pr` validates and can never fire, so a subscription to it is
-        correct, silent and undiagnosable unless something says so. Read from
-        core's `unemittable`, not from a local notion of what cannot fire."""
-        from otaman_core.observers import PENDING_REMOVAL
+        """D4/D5: a kind that validates and can never fire gives a tenant a
+        subscription that is correct, silent and undiagnosable unless something
+        says so. Read from core's `unemittable`, not from a local notion of
+        what cannot fire.
 
-        assert PENDING_REMOVAL, "this test is meaningless once PENDING_REMOVAL empties"
+        WRITTEN FOR BOTH SIDES OF THE REMOVAL. `PENDING_REMOVAL` holds `pr`
+        today and core-agent empties it in step 2 of
+        `observers-pr-enum-removal`, once my step 1 stops this repo generating
+        it. A test that simply asserted the set was non-empty would turn red on
+        their commit and read as a regression, so the invariant is asserted in
+        each state instead.
+        """
+        from otaman_core.observers import EMITTABLE_KINDS, PENDING_REMOVAL, TRIGGER_KINDS
+
+        if not PENDING_REMOVAL:
+            # The end state 5.5 asserts: nothing declarable is unemittable, so
+            # there is no such subscription left to warn about.
+            assert set(TRIGGER_KINDS) == set(EMITTABLE_KINDS), (
+                "PENDING_REMOVAL is empty but the vocabularies still differ"
+            )
+            return
+
         res = resolve_observers(
             {"observers": [{"role": "watcher", "triggers": list(PENDING_REMOVAL)}]},
             ["code-change"],
@@ -444,6 +461,9 @@ class TestTwoTwoTheVocabularyHasONEHome:
 
     def test_the_unemittable_note_reaches_stderr(self, tmp_path):
         from otaman_core.observers import PENDING_REMOVAL
+
+        if not PENDING_REMOVAL:
+            pytest.skip("nothing is pending removal — the warning has no subject")
 
         pf = tmp_path / "platform.yaml"
         pf.write_text(
@@ -459,6 +479,42 @@ class TestTwoTwoTheVocabularyHasONEHome:
         assert "can never fire" in out.stderr
         for kind in PENDING_REMOVAL:
             assert kind in out.stderr
+
+    def test_this_repo_generates_no_unemittable_kind(self):
+        """observers-pr-enum-removal step 1, asserted where it can regress.
+
+        `otaman scan` wrote `pr` into the default observers block of every
+        project it scanned, which is why core could not delete the kind from
+        the enum first: the next scan would have produced a platform.yaml that
+        validation refuses. The generator is the PRODUCER, so the test belongs
+        on the generator's output and not only on the examples.
+        """
+        from otaman_core.observers import parse_observers, unemittable
+
+        src = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / "src"
+            / "otaman_plugin"
+            / "discover_repos.py"
+        ).read_text(encoding="utf-8")
+        marker = 'config["observers"] = ['
+        start = src.index(marker) + len(marker)
+        block = src[start : src.index("\n    ]", start)]
+        roles = re.findall(r'"role": "([a-z][a-z0-9-]*)"', block)
+        groups = re.findall(r'"triggers": \[([^\]]*)\]', block)
+        triggers = [re.findall(r'"([a-z][a-z0-9-]+)"', g) for g in groups]
+        assert roles, "could not read the generator's observers block"
+        declared = parse_observers(
+            {
+                "observers": [
+                    {"role": r, "triggers": t} for r, t in zip(roles, triggers, strict=True)
+                ]
+            }
+        )
+        assert unemittable(declared) == (), (
+            "the scan generator declares a kind no consumer can emit: "
+            f"{list(unemittable(declared))}"
+        )
 
     def test_stray_keys_are_refused(self):
         """Also inherited. A typo'd key used to be ignored, which is how a
