@@ -41,6 +41,36 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+#: How a fixture DECLARES that a change answers a tracker (dic 1.4 / design D8,
+#: core a5ec357). Written in ONE place: the field name was settled between
+#: core-agent and spec-agent while this file existed, and a rename should be a
+#: one-line change here rather than a hunt through fixtures.
+#:
+#: `requested_by` is deliberately NOT used. It is free-text motivation, and D8
+#: rejects backfilling it precisely because a derivation must not depend on
+#: prose — the next author writing prose there breaks it invisibly. These
+#: fixtures previously used it and core-agent caught that by running this suite
+#: against their branch before merging (20261210T141424).
+_DECLARED_TRACKER_FIELD = "answers_trackers"
+
+
+def declares(stem: str) -> str:
+    """The YAML lines by which a change declares it answers *stem*."""
+    return f"{_DECLARED_TRACKER_FIELD}:\n  - {stem}\n"
+
+
+def declares_inline(stem: str) -> str:
+    """The same declaration on ONE line, for fixtures that must not parse.
+
+    An unparseable file has no structured field to read, so core matches the
+    declaration TEXTUALLY and requires the field name and the stem on the same
+    line (`_unparseable_declaring`). The list form above spans two lines and is
+    therefore invisible to that detector — see the note on
+    `test_an_unparseable_CITING_change_names_that_change`.
+    """
+    return f"{_DECLARED_TRACKER_FIELD}: [{stem}]\n"
+
+
 @pytest.fixture
 def project(tmp_path):
     """An otaman project WITH a specs path, so the derivation can run.
@@ -92,9 +122,7 @@ def cite(project, slug: str, stem: str = STEM, *, archived: bool = False) -> Pat
     parent = project["changes"] / "archive" if archived else project["changes"]
     folder = parent / (f"2026-10-01-{slug}" if archived else slug)
     folder.mkdir(parents=True)
-    (folder / ".openspec.yaml").write_text(
-        f"name: {slug}\nrequested_by:\n  - {stem}\n", encoding="utf-8"
-    )
+    (folder / ".openspec.yaml").write_text(f"name: {slug}\n" + declares(stem), encoding="utf-8")
     return folder
 
 
@@ -424,7 +452,10 @@ class TestTheTwoUnverifiableCausesStayDISTINGUISHABLE:
         folder.mkdir()
         body = "name: some-change\n" if parseable else "name: [unclosed\n"
         if cite_it:
-            body += f"requested_by:\n  - {STEM}\n"
+            # INLINE, not the list form: this fixture is deliberately
+            # unparseable, and core's textual detector requires the field name
+            # and the stem on one line.
+            body += declares_inline(STEM)
         (folder / ".openspec.yaml").write_text(body, encoding="utf-8")
         state, evidence = classify(STEM, acks, changes)
         assert state == "unverifiable", f"expected unverifiable, got {state}"
