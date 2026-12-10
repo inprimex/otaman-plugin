@@ -391,3 +391,67 @@ class TestTheHookDependencyClosureCoversTHISChannelToo:
         body = (REPO / "scripts" / "check-blocked.sh").read_text(encoding="utf-8")
         assert "blocked_resolve.py" in body
         assert (REPO / "scripts" / "blocked_resolve.py").is_file()
+
+
+class TestTheTwoUnverifiableCausesStayDISTINGUISHABLE:
+    """Both block, and they send an operator to OPPOSITE fixes.
+
+    I reported these as indistinguishable while building 2.4: a change whose
+    `.openspec.yaml` will not parse is skipped by `find_change_citing`, so the
+    caller fell through to the absent-citation branch and reported "no change
+    declares this tracker" — false, since one does. The verdict was always safe
+    (nothing wrongly retired); the EVIDENCE was wrong, and evidence is what the
+    reader acts on: add a backlink versus repair the YAML.
+
+    core-agent fixed it in their module (core #141, 02551af) rather than here,
+    which is the right home — this consumer reports core's evidence verbatim and
+    classifies no causes of its own. These tests exist so the distinction cannot
+    quietly collapse back into one string, on either side of the seam.
+    """
+
+    @staticmethod
+    def _evidence(tmp_path, *, cite_it: bool, parseable: bool) -> str:
+        import sys as _sys
+
+        _sys.path.insert(0, str(REPO / "scripts"))
+        from blocked_resolve import classify
+
+        changes = tmp_path / "changes"
+        acks = tmp_path / "acks"
+        (changes / "archive").mkdir(parents=True)
+        acks.mkdir()
+        folder = changes / "some-change"
+        folder.mkdir()
+        body = "name: some-change\n" if parseable else "name: [unclosed\n"
+        if cite_it:
+            body += f"requested_by:\n  - {STEM}\n"
+        (folder / ".openspec.yaml").write_text(body, encoding="utf-8")
+        state, evidence = classify(STEM, acks, changes)
+        assert state == "unverifiable", f"expected unverifiable, got {state}"
+        return evidence
+
+    def test_an_unparseable_CITING_change_names_that_change(self, tmp_path):
+        evidence = self._evidence(tmp_path, cite_it=True, parseable=False)
+        assert "some-change" in evidence, (
+            "the refusal must name the change whose file is broken, or the "
+            f"operator cannot find it: {evidence}"
+        )
+        assert "does not parse" in evidence
+
+    def test_a_tracker_nothing_cites_says_exactly_that(self, tmp_path):
+        evidence = self._evidence(tmp_path, cite_it=False, parseable=True)
+        assert "no change declares this tracker" in evidence
+        assert "some-change" not in evidence, (
+            "naming an unrelated change would send the operator to the wrong file"
+        )
+
+    def test_the_two_evidences_are_NOT_the_same_string(self, tmp_path):
+        """The regression that actually matters. Before core #141 both cases
+        produced the absent-citation text, which is how a wrong fix gets
+        attempted on a file that was never the problem."""
+        broken = self._evidence(tmp_path / "a", cite_it=True, parseable=False)
+        absent = self._evidence(tmp_path / "b", cite_it=False, parseable=True)
+        assert broken != absent, (
+            "both unverifiable causes report identically again — they need "
+            "different fixes and must read differently"
+        )

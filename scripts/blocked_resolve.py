@@ -101,15 +101,19 @@ def classify(stem: str, acks_dir: Path, changes_dir: Path) -> tuple[str, str]:
         # the guard's old wording ("N pending spec proposal(s) awaiting
         # approval") overclaimed on every single entry it ever printed.
         #
-        # I expected TWO causes here and measured only ONE reachable. A change
-        # whose `.openspec.yaml` does not parse is SKIPPED by
-        # find_change_citing (`openspec_is_unreadable(...) -> continue`), so it
-        # can never be the folder a stem resolves to — which makes
-        # resolve_tracker's unparseable branch unreachable via the by-stem path.
-        # A tracker whose change has a broken file is therefore reported
-        # identically to one nobody linked, though the fixes differ. Reported to
-        # core-agent rather than coded around: counting a cause this path cannot
-        # produce would add a branch no test could reach.
+        # TWO causes, and they are distinguishable — but only since core #141
+        # (02551af). I reported this as unreachable-and-indistinguishable while
+        # building 2.4: find_change_citing skips a change whose
+        # `.openspec.yaml` will not parse, so the caller fell through to the
+        # absent-citation branch and got "no change declares this tracker" —
+        # FALSE, since one does. The verdict was always safe; the evidence sent
+        # an operator to the wrong fix (add a backlink, rather than repair the
+        # YAML). core-agent fixed it in their module rather than here, which is
+        # the right home: the evidence now names the broken change.
+        #
+        # Pinned by a test so the distinction cannot quietly collapse back into
+        # one string. Not coded around — this consumer reports core's evidence
+        # verbatim and does not classify the cause itself.
         return STATE_UNVERIFIABLE, resolution.evidence
     return STATE_BLOCKING, f"{resolution.verdict}: {resolution.evidence}"
 
