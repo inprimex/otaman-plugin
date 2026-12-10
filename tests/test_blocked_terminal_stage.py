@@ -28,6 +28,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from otaman_core.tracker_resolution import TRACKER_BACKLINK_FIELD
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "scripts" / "check-blocked.sh"
@@ -41,22 +42,32 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-#: How a fixture DECLARES that a change answers a tracker (dic 1.4 / design D8,
-#: core a5ec357). Written in ONE place: the field name was settled between
-#: core-agent and spec-agent while this file existed, and a rename should be a
-#: one-line change here rather than a hunt through fixtures.
+#: How a fixture DECLARES that a change answers a tracker (dic 1.4 / design D8).
+#:
+#: IMPORTED from core, not spelled here. The first version of this file wrote
+#: `TRACKER_BACKLINK_FIELD = "answers_trackers"` — one place, which felt like
+#: enough. It is not: a fixture restating a sibling's contract duplicates it
+#: exactly as much as source does, and it fails later and more confusingly,
+#: because a rename shows up as a behavioural assertion failing rather than as
+#: an import error.
+#:
+#: Learned from cli-agent (20261210T155916), who took core #143's rename
+#: straight into a red main — their fixtures spelled `tracker:` — and fixed it
+#: by reading the constant instead. I spent today applying the single-home rule
+#: to the observers vocabulary, the dispatch slug and the ruff pin, and had the
+#: same duplication sitting in my own test file.
 #:
 #: `requested_by` is deliberately NOT used. It is free-text motivation, and D8
 #: rejects backfilling it precisely because a derivation must not depend on
 #: prose — the next author writing prose there breaks it invisibly. These
 #: fixtures previously used it and core-agent caught that by running this suite
 #: against their branch before merging (20261210T141424).
-_DECLARED_TRACKER_FIELD = "answers_trackers"
+#: (imported at the top of the file with the other imports.)
 
 
 def declares(stem: str) -> str:
     """The YAML lines by which a change declares it answers *stem*."""
-    return f"{_DECLARED_TRACKER_FIELD}:\n  - {stem}\n"
+    return f"{TRACKER_BACKLINK_FIELD}:\n  - {stem}\n"
 
 
 def declares_inline(stem: str) -> str:
@@ -68,7 +79,7 @@ def declares_inline(stem: str) -> str:
     therefore invisible to that detector — see the note on
     `test_an_unparseable_CITING_change_names_that_change`.
     """
-    return f"{_DECLARED_TRACKER_FIELD}: [{stem}]\n"
+    return f"{TRACKER_BACKLINK_FIELD}: [{stem}]\n"
 
 
 @pytest.fixture
