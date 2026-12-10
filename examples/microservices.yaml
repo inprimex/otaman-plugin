@@ -72,9 +72,9 @@ contracts:
 
 observers:
   - role: cto-reviewer
-    triggers: [pr, spec-change, architecture-change]
+    triggers: [spec-change, architecture-change]
   - role: security
-    triggers: [pr, dependency-update, auth-change]
+    triggers: [dependency-update, auth-change]
   - role: devops
     triggers: [infra-change, dockerfile-change, ci-change]
 

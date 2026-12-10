@@ -828,9 +828,23 @@ def generate_draft_yaml(
             "auto_detect": True,
         }
 
+    # `pr` is deliberately NOT declared (observers-schema-ratification design D4,
+    # sequence observers-pr-enum-removal step 1/2). No consumer can emit it: the
+    # post-commit hook derives kinds from changed files and there is no
+    # pull-request event at commit time. A kind that validates and can never fire
+    # gives a tenant a subscription that is correct, silent and undiagnosable —
+    # and this generator was writing it into EVERY scanned project, which is why
+    # core could not simply delete it from the enum.
+    #
+    # The lists stay EXPLICIT rather than becoming bare names. A bare name is
+    # sugar for every kind (D1/D2), so `- cto-reviewer` here would widen the
+    # default from two kinds to eight for every project otaman scans. The defect
+    # this hook's own history is built on was over-notification — 953 messages
+    # into one queue — so a maintenance-free default that notifies on everything
+    # is the wrong trade, even though it reads tidier.
     config["observers"] = [
-        {"role": "cto-reviewer", "triggers": ["pr", "spec-change", "architecture-change"]},
-        {"role": "security", "triggers": ["pr", "dependency-update", "auth-change"]},
+        {"role": "cto-reviewer", "triggers": ["spec-change", "architecture-change"]},
+        {"role": "security", "triggers": ["dependency-update", "auth-change"]},
     ]
 
     config["communication"] = {
