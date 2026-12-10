@@ -38,7 +38,7 @@ except ImportError:
 
 
 from otaman_core._resolve import find_maestro_root as find_project_root  # shared resolver
-from otaman_core.bus_stem import build_stem  # the ONE stem writer
+from otaman_core.bus_stem import build_stem, slugify  # the ONE stem writer
 
 # spec-gate-hardening 1.3(c): same slug shape otaman-core's validate_message
 # enforces on x-gate-waived, so an invalid/malformed env value is dropped
@@ -381,6 +381,118 @@ except ImportError as exc:  # pragma: no cover — laggard-bundle path
 _ACK_TERMINAL = "resolved"
 
 
+#: What the suppression consult does NOT catch (design D6).
+#:
+#: An executable register, not a comment, because a narrow guard that is silent
+#: about its blind spots reads as CLEAN when it is merely narrow — cli's
+#: blocked-parser guard (2026-09-23) is the reference shape. Each entry carries
+#: the reason it is not caught and the evidence anchor for that decision, so a
+#: reader can tell a deliberate limit from an oversight.
+#:
+#: This register's own existence was argued for by a blind spot that was NOT in
+#: it: the writer truncated the feature slug to 30 characters while the reader
+#: globbed the full name, so suppression never fired for a long change name and
+#: said nothing about it (measured: 0 of 9 live assignments found). That one is
+#: now CAUGHT and is therefore absent from the list below — a register is for
+#: limits you keep, not defects you fixed.
+SUPPRESSION_BLIND_SPOTS: tuple[dict[str, str], ...] = (
+    {
+        "shape": "assignment acked but not worked",
+        "reason": (
+            "an ack of `resolved` is taken at the recipient's word, so an assignment "
+            "acked and then abandoned looks complete to this consult and is not "
+            "re-dispatched. Papering over it here would hide the missing filing, "
+            "which is the real defect (design D2)."
+        ),
+        "anchor": "design D2",
+    },
+    {
+        "shape": "task text edited between commits",
+        "reason": (
+            "the tuple is (change, task-id, owner), so a task whose TEXT changed "
+            "still matches, but one whose ID changed is a different task and goes "
+            "out again. Text normalisation is deliberately not attempted: which "
+            "edits preserve identity is a routing question, not a local one."
+        ),
+        "anchor": "20261209T212513",
+    },
+    {
+        "shape": "assignment delivered off-bus",
+        "reason": (
+            "the consult reads bus files. An assignment delivered by any transport "
+            "that writes no bus message is invisible to it, and no amount of "
+            "scanning here can see one."
+        ),
+        "anchor": "design D6",
+    },
+)
+
+#: The signals the consult actually consults. Frozen so that ADDING or REMOVING
+#: a suppression signal fails the register test and forces the blind-spot list
+#: to be re-stated rather than silently going stale.
+#:
+#: Honest about what this can and cannot do: it is a tripwire on the guard's
+#: SHAPE, not an oracle for unknown unknowns. It cannot discover a blind spot
+#: nobody has thought of — the truncation defect sat here for weeks and no test
+#: could have named it. What it does catch is the next person widening or
+#: narrowing the guard and leaving the register describing the old one.
+SUPPRESSION_SIGNALS: tuple[str, ...] = (
+    "filed-complete",
+    "live-unacked-assignment",
+    "retraction-by-untick",
+)
+
+
+#: How many characters of the feature name reach a dispatch filename. The
+#: writer has always truncated here; the READER did not, and that mismatch is
+#: the defect 2.1 closes.
+_DISPATCH_SLUG_MAX = 30
+
+
+def dispatch_slug(feature_name: str) -> str:
+    """The feature slug exactly as it appears in a dispatch assignment's name.
+
+    ONE derivation, called by both the writer and the live-assignment reader.
+    They disagreed: the writer truncated to 30 characters
+    (`feature_name.lower().replace(" ", "-")[:30]`) and the reader globbed the
+    FULL name, so suppression could only ever match a change whose name was
+    short enough not to be cut.
+
+    Measured against the live bus before the fix:
+
+        observers-schema-ratification (29)        reader found 6 of 6
+        task-dispatch-routing-precedence (32)     reader found 0 of 2
+        dispatch-idempotency-and-terminal-clear   reader found 0 of 9
+
+    So the suppression shipped in #134 — written because re-dispatch was 52% of
+    all traffic — never fired for any change with a name longer than 30
+    characters, and reported NO problems while not firing. A consult that found
+    nothing and a consult that could not match were indistinguishable, which is
+    the exact failure the consult exists to end.
+
+    It is one function rather than two matching constants because two constants
+    is the same defect waiting for someone to edit one of them.
+    """
+    return slugify(feature_name, max_len=_DISPATCH_SLUG_MAX)
+
+
+def declared_feature_of(body: str) -> str | None:
+    """The feature a dispatch assignment says it is for, from its own body.
+
+    The filename slug is LOSSY — truncated, and non-alphanumerics collapsed —
+    so two different changes can share one. Matching on it alone would let a
+    live assignment for `some-change-alpha` suppress a dispatch for
+    `some-change-alphabet`, and a wrongly suppressed assignment is invisible:
+    nobody looks for a message that never arrived. The body carries the full
+    name, so the filename narrows the search and the body decides.
+    """
+    m = re.search(r'tasks from the feature "([^"]+)"', body)
+    if m:
+        return m.group(1)
+    m = re.search(r'Tasks assigned from "([^"]+)"', body)
+    return m.group(1) if m else None
+
+
 def _live_assignment_task_ids(
     project_root: Path, feature_name: str, config: dict[str, Any]
 ) -> tuple[dict[str, set[str]], list[str]]:
@@ -418,16 +530,17 @@ def _live_assignment_task_ids(
         return {}, []
 
     live: dict[str, set[str]] = {}
+    slug = dispatch_slug(feature_name)
     try:
-        candidates = sorted(active.glob(f"*-otaman-to-*-tasks-{feature_name}.md"))
+        candidates = sorted(active.glob(f"*-otaman-to-*-tasks-{slug}.md"))
     except OSError as exc:
         return {}, [f"live-assignment consult SKIPPED — {type(exc).__name__}: {exc}"]
 
     for path in candidates:
         stem = path.name[: -len(".md")]
-        # `...-otaman-to-<owner>-tasks-<feature>`
+        # `...-otaman-to-<owner>-tasks-<slug>`
         try:
-            owner = stem.split("-otaman-to-", 1)[1].rsplit(f"-tasks-{feature_name}", 1)[0]
+            owner = stem.split("-otaman-to-", 1)[1].rsplit(f"-tasks-{slug}", 1)[0]
         except IndexError:
             continue
         if not owner:
@@ -442,6 +555,15 @@ def _live_assignment_task_ids(
         try:
             body = path.read_text(encoding="utf-8")
         except OSError:
+            continue
+        # The slug matched; now confirm the assignment is for THIS change.
+        # A truncated slug is shared by any change with the same first 30
+        # characters, and suppressing across two changes would silently drop a
+        # real assignment. An assignment that declares nothing is accepted —
+        # older messages predate the Subject wording and refusing them would
+        # reintroduce the re-dispatch this consult exists to stop.
+        declared = declared_feature_of(body)
+        if declared is not None and declared != feature_name:
             continue
         for line in body.splitlines():
             stripped = line.lstrip()
@@ -656,7 +778,11 @@ def create_bus_messages(
         if not pending_tasks:
             continue
 
-        slug = feature_name.lower().replace(" ", "-")[:30]
+        # The SAME derivation the live-assignment reader globs with. Hand-
+        # rolling it here is what let the two drift: this line said
+        # `.lower().replace(" ", "-")[:30]` while the reader matched the full
+        # untruncated name.
+        slug = dispatch_slug(feature_name)
         # Index suffix de-duplicates within THIS run when several agents are
         # assigned in the same second. It is in-process only: it cannot see a
         # second dispatcher, let alone a second workspace, which is exactly the
