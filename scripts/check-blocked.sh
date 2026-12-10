@@ -62,6 +62,9 @@ BUS_ACKS="$PROJECT_ROOT/.agents/bus/active/acks"
 # human ack on the bus — the same signal /otaman:approve writes.
 ACTIVE_TITLES=""
 ACTIVE_COUNT=0
+UNVERIFIABLE_COUNT=0
+PENDING_TITLES=()
+PENDING_STEMS=()
 _cur_title=""
 _cur_proposal=""
 
@@ -79,12 +82,16 @@ _flush_entry() {
             fi
         fi
         if [[ "$resolved" -eq 0 ]]; then
-            ACTIVE_COUNT=$((ACTIVE_COUNT + 1))
-            if [[ -z "$ACTIVE_TITLES" ]]; then
-                ACTIVE_TITLES="$_cur_title"
-            else
-                ACTIVE_TITLES="$ACTIVE_TITLES, $_cur_title"
-            fi
+            # NOT yet active — only "the cheap ack stat did not clear it".
+            # The terminal-stage derivation (2.4) decides, in one batched
+            # call below, because a proposal stops pending in more ways than
+            # a human ack: its change can be authored, spec-approved,
+            # dispatched, implemented and ARCHIVED without an ack landing on
+            # this stem. Entries like that stayed active forever and the
+            # guard kept refusing writes for them — measured at 155 days
+            # (core-agent 20261210T104424).
+            PENDING_TITLES+=("$_cur_title")
+            PENDING_STEMS+=("${_cur_proposal:-}")
         fi
     fi
     _cur_title=""
@@ -105,7 +112,69 @@ while IFS= read -r line || [[ -n "$line" ]]; do
 done < "$BLOCKED_FILE"
 _flush_entry
 
-# No active (unresolved) blocks → nothing to enforce.
+# Nothing survived the ack stat → nothing to enforce, and no subprocess.
+# This is the common case (an empty or fully-tombstoned blocked file), so the
+# zero-subprocess fast path this hook is on is preserved: the resolver below
+# runs ONLY when at least one entry would otherwise have blocked a write.
+[[ "${#PENDING_TITLES[@]}" -eq 0 ]] && exit 0
+
+# --- Terminal-stage derivation (2.4) --------------------------------------
+# One batched call, never one per entry. The predicate is core's
+# (otaman_core.tracker_resolution, core #138) and cli already consumes it, so
+# this is a third consumer of one home rather than a third implementation.
+#
+# A PreToolUse hook can afford this spawn because it is gated behind the
+# fast path above — unlike bus-status-hook.sh, which runs per prompt and
+# documents why it stays subprocess-free.
+BLOCKED_RESOLVER="$SCRIPT_DIR/blocked_resolve.py"
+CHANGES_DIR=""
+SPECS_REL="$(sed -n '/^specs:/,/^[^[:space:]]/s/^[[:space:]]*path:[[:space:]]*\(.*\)$/\1/p' \
+    "$PROJECT_ROOT/platform.yaml" 2>/dev/null | head -1)"
+SPECS_REL="${SPECS_REL%\"}"; SPECS_REL="${SPECS_REL#\"}"
+[[ -n "$SPECS_REL" ]] && CHANGES_DIR="$PROJECT_ROOT/$SPECS_REL/openspec/changes"
+
+RESOLVED_LINES=""
+if [[ -f "$BLOCKED_RESOLVER" && -n "$CHANGES_DIR" ]]; then
+    BLOCKED_PY="$(resolve_otaman_python "$(dirname "$SCRIPT_DIR")" \
+        otaman_core.tracker_resolution 2>/dev/null)" || BLOCKED_PY=""
+    if [[ -n "$BLOCKED_PY" ]]; then
+        set +e
+        RESOLVED_LINES="$("$BLOCKED_PY" "$BLOCKED_RESOLVER" "$CHANGES_DIR" "$BUS_ACKS" \
+            "${PENDING_STEMS[@]}" 2>/dev/null)"
+        set -e
+    fi
+fi
+
+# FAIL CLOSED, and this is deliberate rather than convenient: if the
+# derivation could not run, every surviving entry keeps blocking exactly as
+# it did before 2.4. A guard that stops guarding because core moved, or a
+# path changed, is the failure this hook cannot have — but it is reported as
+# a could-not-tell rather than counted as a live proposal.
+for idx in "${!PENDING_TITLES[@]}"; do
+    _t="${PENDING_TITLES[$idx]}"
+    _s="${PENDING_STEMS[$idx]:-}"
+    _state="unverifiable"
+    if [[ -n "$_s" && -n "$RESOLVED_LINES" ]]; then
+        _line="$(printf '%s\n' "$RESOLVED_LINES" | grep -F "$_s"$'\t' | head -1)"
+        [[ -n "$_line" ]] && _state="$(printf '%s' "$_line" | cut -f2)"
+    fi
+    case "$_state" in
+        resolved)
+            continue
+            ;;
+        unverifiable)
+            UNVERIFIABLE_COUNT=$((UNVERIFIABLE_COUNT + 1))
+            ;;
+    esac
+    ACTIVE_COUNT=$((ACTIVE_COUNT + 1))
+    if [[ -z "$ACTIVE_TITLES" ]]; then
+        ACTIVE_TITLES="$_t"
+    else
+        ACTIVE_TITLES="$ACTIVE_TITLES, $_t"
+    fi
+done
+
+# Every entry turned out to have stopped pending → do not block.
 [[ "$ACTIVE_COUNT" -eq 0 ]] && exit 0
 
 # --- Resolve the write target ----------------------------------------------
@@ -157,6 +226,16 @@ done
 
 # --- Deny: target is code in the agent's own repo, with an active block ----
 REASON="BLOCKED: ${ACTIVE_COUNT} pending spec proposal(s) awaiting approval: ${ACTIVE_TITLES}. "
+# Report the split by CAUSE, not just the count. "N pending" hides the
+# difference between a proposal genuinely awaiting a human and one whose
+# status could not be established at all — and the second is a did-not-check
+# that the reader would otherwise read as a did-check. Measured on this bus:
+# of 23 unacked trackers only 8 can be linked to a change at all
+# (core-agent 20261210T110128), so the unverifiable share is the normal case
+# rather than an edge one.
+if [[ "$UNVERIFIABLE_COUNT" -gt 0 ]]; then
+    REASON="${REASON}Of those, ${UNVERIFIABLE_COUNT} could NOT be checked against a change — no change cites the tracker, or its change is unparseable — so their status is unknown rather than known-pending. "
+fi
 REASON="${REASON}Editing code in your own repo while a proposal is pending is treated as implementing against an unapproved spec. "
 REASON="${REASON}Coordination files (.agents/ bus, blocked, queue), scratchpad, and other repos remain editable. "
 REASON="${REASON}To proceed: wait for the spec-change-approved + spec-change messages (run /otaman:check), "
