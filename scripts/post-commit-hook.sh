@@ -141,54 +141,63 @@ AGENT_NAME="${AGENT_NAME:-$REPO_NAME}"
 # pick one. The note goes to stderr, which git shows to whoever ran the commit,
 # rather than to a queue nobody asked.
 #
-# The `observers:` shape is deliberately minimal (a flat list of agent names)
-# and is NOT a ratified schema — flagged to spec-agent. Honouring a key if
-# someone declares it is not the same as inventing a contract, and the
-# default-off behaviour is correct either way.
-# Only TOP-LEVEL items under `observers:` count. The first version tracked
-# the end of the list with /^[^[:space:]-]/, which only fires at column 0 —
-# so a nested `triggers:` block never ended the list and its `- ` items were
-# read as recipients. Measured on a map-shaped block from the pmeets tenant
-# (relayed 20261008T090540): two observers produced FIVE names, three of them
-# trigger values. Indent depth is now recorded from the first item and
-# anything shallower or deeper ends / is skipped.
-OBSERVERS="$(awk '
-    /^observers:[[:space:]]*$/ { inlist=1; depth=-1; next }
-    !inlist { next }
-    /^[^[:space:]]/ { inlist=0; next }
-    {
-        match($0, /^[[:space:]]*/)
-        ind = RLENGTH
-        if ($0 !~ /^[[:space:]]*-[[:space:]]*[^[:space:]]/) next
-        if (depth < 0) depth = ind
-        if (ind != depth) next
-        line = $0
-        sub(/^[[:space:]]*-[[:space:]]*/, "", line)
-        gsub(/["'"'"']/, "", line)
-        sub(/[[:space:]]+$/, "", line)
-        print line
-    }
-' "$PLATFORM_YAML" 2>/dev/null)"
-
-# REFUSE a non-flat item rather than guessing at it. The `observers:` shape
-# this hook honours is a flat list of agent names, and its own comment above
-# says that shape is deliberately minimal and NOT ratified. A map-shaped item
-# arrives as `role: cto-reviewer`, which is not an agent name — and
-# interpolating it produced `to: role: cto-reviewer`, INVALID YAML, an
-# unparseable message in every reader's triage. The `cc:` form was quieter and
-# worse: it parses, yielding trigger names as recipients.
+# The `observers:` shape is RATIFIED canon as of observers-schema-ratification
+# (approved 20261209T224440, spec-approved 20261210): an item is a bare agent
+# name OR a `{role, triggers}` mapping, the string being exact sugar for the
+# mapping with `triggers` absent, and absent `triggers` meaning every kind.
+# Honouring both is required of a consumer by design D3 — a consumer may
+# refuse what the shape excludes, but may not honour a narrower shape
+# silently, which is exactly what this hook used to do.
 #
-# So: send NOTHING and say why on stderr, exactly as the no-observers path
-# does. A malformed message in the bus is strictly worse than no message, and
-# adding map SUPPORT here would be inventing the contract the comment above
-# declines to invent.
-if printf '%s' "$OBSERVERS" | grep -q ':'; then
-    echo "otaman: platform.yaml 'observers:' contains a non-flat entry — this hook honours a flat list of agent names only, and will not guess at a mapping. No review-request sent. Declare observers as '- agent-name', or ratify the richer shape first." >&2
+# THE PARSE MOVED OUT OF AWK, deliberately. The nested form broke the
+# hand-rolled indent tracking: measured on a map-shaped block from the pmeets
+# tenant (relayed 20261008T090540), two observers produced FIVE names, three
+# of them trigger values. A real YAML parse removes that failure class rather
+# than patching another indent rule on top of it. See scripts/observers_resolve.py.
+#
+# A git post-commit hook can afford the one python3 spawn this costs, the same
+# trade check-branch.sh documents for pre-commit — unlike a per-prompt hook.
+# When no interpreter can import otaman_core (which carries the YAML parser),
+# this says so and sends nothing: degrading to the old flat-only parse would
+# be honouring a narrower shape, which D3 forbids.
+PLUGIN_ROOT="$(dirname "$SCRIPT_DIR")"
+RESOLVER="$SCRIPT_DIR/observers_resolve.py"
+OBSERVER_PY="$(resolve_otaman_python "$PLUGIN_ROOT" otaman_core 2>/dev/null)" || OBSERVER_PY=""
+
+if [[ -z "$OBSERVER_PY" || ! -f "$RESOLVER" ]]; then
+    echo "otaman: commit matched [$TRIGGERS] but the observers resolver is unavailable (no python able to import otaman_core, or $RESOLVER missing) — no review-request sent" >&2
     exit 0
 fi
 
+# shellcheck disable=SC2086  # $TRIGGERS is a space-separated kind list, split on purpose
+set +e
+OBSERVERS="$("$OBSERVER_PY" "$RESOLVER" "$PLATFORM_YAML" $TRIGGERS)"
+RESOLVE_RC=$?
+set -e
+
+# The resolver explains refusals, unmatched observers and unreadable config on
+# stderr itself, which git shows to whoever ran the commit. Only the
+# no-observers case gets its wording here, because only here does the hook
+# know the trigger list is worth naming.
+case "$RESOLVE_RC" in
+    0)
+        : # recipients on stdout
+        ;;
+    3)
+        echo "otaman: commit matched [$TRIGGERS] but no observers are declared in platform.yaml — no review-request sent" >&2
+        exit 0
+        ;;
+    1|2|4)
+        exit 0
+        ;;
+    *)
+        echo "otaman: observers resolution failed unexpectedly (exit $RESOLVE_RC) — no review-request sent" >&2
+        exit 0
+        ;;
+esac
+
 if [[ -z "$OBSERVERS" ]]; then
-    echo "otaman: commit matched [$TRIGGERS] but no observers are declared in platform.yaml — no review-request sent" >&2
+    echo "otaman: observers resolution returned no recipients despite reporting success — no review-request sent" >&2
     exit 0
 fi
 

@@ -43,7 +43,10 @@ packages = ["src/otaman_plugin"]
 #
 # Closure audited rather than guessed (grep for sourced/exec'd paths across
 # scripts/*.sh): spec-change-hook -> _resolve.sh + map-tasks.py;
-# post-commit-hook -> _resolve.sh; check-branch -> _resolve.sh; and
+# post-commit-hook -> _resolve.sh + observers_resolve.py (the observers
+# parse moved out of inline awk in observers-schema-ratification 2.1, and
+# the hook is INERT without it — this test caught exactly that, one commit
+# after the file was added); check-branch -> _resolve.sh; and
 # _resolve.sh itself sources nothing. `tests/test_wheel_smoke.py` now asserts
 # this closure so a new `source` line cannot silently reintroduce the gap.
 [tool.hatch.build.targets.wheel.force-include]
@@ -52,6 +55,7 @@ packages = ["src/otaman_plugin"]
 "scripts/check-branch.sh"    = "src/otaman_plugin/scripts/check-branch.sh"
 "scripts/_resolve.sh"        = "src/otaman_plugin/scripts/_resolve.sh"
 "scripts/map-tasks.py"       = "src/otaman_plugin/scripts/map-tasks.py"
+"scripts/observers_resolve.py" = "src/otaman_plugin/scripts/observers_resolve.py"
 "servers/run-server.sh"      = "src/otaman_plugin/servers/run-server.sh"
 
 [tool.pytest.ini_options]
