@@ -99,6 +99,12 @@ if [[ -z "$TRIGGERS" ]]; then
     exit 0
 fi
 
+# Every branch above appends " $kind" to an accumulator that starts empty, so
+# the FIRST kind carries the separator and every message read `[ spec-change]`.
+# Cosmetic, but it reached operators: core-agent spotted it on a real commit
+# (20261210T104317). Normalised once here rather than at each interpolation.
+TRIGGERS="${TRIGGERS#"${TRIGGERS%%[![:space:]]*}"}"
+
 # Get current repo name
 REPO_NAME="$(basename "$PWD")"
 COMMIT_HASH="$(git rev-parse --short HEAD)"
@@ -157,15 +163,30 @@ AGENT_NAME="${AGENT_NAME:-$REPO_NAME}"
 #
 # A git post-commit hook can afford the one python3 spawn this costs, the same
 # trade check-branch.sh documents for pre-commit — unlike a per-prompt hook.
-# When no interpreter can import otaman_core (which carries the YAML parser),
-# this says so and sends nothing: degrading to the old flat-only parse would
-# be honouring a narrower shape, which D3 forbids.
+# When no interpreter can import the shape, this says so and sends nothing:
+# degrading to the old flat-only parse would be honouring a narrower shape,
+# which D3 forbids.
+#
+# THE PROBE NAMES THE SUBMODULE, not the package, and that distinction is
+# load-bearing. `otaman_core.observers` arrived in core #137; the interpreter in
+# an installed venv can import `otaman_core` from a bundle that PREDATES it and
+# still raise on the submodule — reproduced on this tenant (cli component
+# 0.5.22 against core 0.3.0), reported by core-agent in 20261210T104743. A
+# package-level probe therefore returns an interpreter that cannot run the
+# resolver, which is the exact defect resolve_otaman_python's module parameter
+# was added for (deploy-agent 20261002T141745).
+#
+# No inline-vocabulary fallback for the pre-cut case, deliberately: ce/scripts/
+# one-liner.sh unpacks the wheels tarball and plugin-tree.tar.gz from one
+# BUNDLE_ROOT, so an installed tenant cannot carry this hook without the core
+# wheel from the same release. The skew exists only in a dev tree, where
+# pytest's pythonpath resolves it — and seam 4.1 forbids the local copy anyway.
 PLUGIN_ROOT="$(dirname "$SCRIPT_DIR")"
 RESOLVER="$SCRIPT_DIR/observers_resolve.py"
-OBSERVER_PY="$(resolve_otaman_python "$PLUGIN_ROOT" otaman_core 2>/dev/null)" || OBSERVER_PY=""
+OBSERVER_PY="$(resolve_otaman_python "$PLUGIN_ROOT" otaman_core.observers 2>/dev/null)" || OBSERVER_PY=""
 
 if [[ -z "$OBSERVER_PY" || ! -f "$RESOLVER" ]]; then
-    echo "otaman: commit matched [$TRIGGERS] but the observers resolver is unavailable (no python able to import otaman_core, or $RESOLVER missing) — no review-request sent" >&2
+    echo "otaman: commit matched [$TRIGGERS] but the observers resolver is unavailable (no python able to import otaman_core.observers, or $RESOLVER missing) — no review-request sent" >&2
     exit 0
 fi
 
@@ -188,6 +209,13 @@ case "$RESOLVE_RC" in
         exit 0
         ;;
     1|2|4)
+        exit 0
+        ;;
+    5)
+        # Vocabulary drift is OUR bug, not the operator's: a kind this hook can
+        # emit that canon does not declare would silently match nothing for
+        # every tenant. The resolver names it; this branch exists so it is not
+        # swallowed by the catch-all as "unexpected".
         exit 0
         ;;
     *)

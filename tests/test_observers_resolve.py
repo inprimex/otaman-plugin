@@ -35,6 +35,7 @@ from observers_resolve import (  # noqa: E402
     EXIT_OK,
     EXIT_REFUSED,
     EXIT_UNDETERMINED,
+    EXIT_VOCABULARY_DRIFT,
     resolve_observers,
 )
 
@@ -70,9 +71,14 @@ class TestD1TheStringIsExactSugarForTheMapping:
         )
         assert res.recipients == ["security-agent", "cto-reviewer"]
 
-    def test_surrounding_whitespace_in_a_name_is_not_a_different_agent(self):
+    def test_the_role_SHAPE_is_canons_and_not_a_local_lenience(self):
+        """The first version of this file stripped surrounding whitespace and
+        accepted the result. Core's ROLE_PATTERN does not, and canon wins: a
+        row this consumer accepts while the schema refuses it is a NEW drift
+        row, which is the thing the 5.1 gate fails on."""
         res = resolve_observers({"observers": ["  cto-reviewer  "]}, ["code-change"])
-        assert res.recipients == ["cto-reviewer"]
+        assert res.exit_code == EXIT_REFUSED
+        assert "ROLE_PATTERN" in res.refusal or "must match" in res.refusal
 
 
 class TestD2AbsentTriggersMeansAllKinds:
@@ -110,9 +116,13 @@ class TestD2AbsentTriggersMeansAllKinds:
     def test_the_empty_list_refusal_explains_the_difference_from_absent(self):
         """A refusal that does not say what to do instead just moves the
         confusion."""
-        res = resolve_observers({"observers": [{"role": "w", "triggers": []}]}, ["code-change"])
-        assert "ALL kinds" in res.refusal
-        assert "Remove the key" in res.refusal
+        res = resolve_observers(
+            {"observers": [{"role": "watcher", "triggers": []}]}, ["code-change"]
+        )
+        assert "empty list" in res.refusal
+        assert "Omit 'triggers' entirely" in res.refusal, (
+            "the refusal must name the remedy, not just the fault"
+        )
 
 
 class TestTriggerScoping:
@@ -175,7 +185,7 @@ class TestTwoFourMatchedNobodyIsAStatementNotASilence:
         """Different causes, different fixes: one is a config that excluded
         this commit, the other is a config with no observers at all."""
         matched_none = resolve_observers(
-            {"observers": [{"role": "w", "triggers": ["ci-change"]}]}, ["code-change"]
+            {"observers": [{"role": "watcher", "triggers": ["ci-change"]}]}, ["code-change"]
         )
         declared_none = resolve_observers({"observers": []}, ["code-change"])
         assert matched_none.exit_code == EXIT_NONE_MATCHED
@@ -270,7 +280,7 @@ class TestTheMeasuredContradiction:
     PMEETS_MAP = {
         "observers": [
             {"role": "cto-reviewer", "triggers": ["code-change", "ci-change"]},
-            {"role": "security-observer", "triggers": ["security-change"]},
+            {"role": "security-observer", "triggers": ["dependency-update"]},
         ]
     }
 
@@ -299,7 +309,7 @@ class TestTheMeasuredContradiction:
         """The defect's actual mechanism, asserted directly rather than by
         counting."""
         res = resolve_observers(self.PMEETS_MAP, ["code-change", "ci-change"])
-        for value in ("code-change", "ci-change", "security-change"):
+        for value in ("code-change", "ci-change", "dependency-update"):
             assert value not in res.recipients
             assert value not in res.unmatched
 
@@ -356,3 +366,106 @@ class TestTheCliContract:
         assert out.returncode == EXIT_REFUSED
         assert out.stdout.strip() == ""
         assert "malformed" in out.stderr
+
+
+class TestTwoTwoTheVocabularyHasONEHome:
+    """2.2 and seam 4.1: every consuming side asserts against CORE'S constant,
+    never a local copy, and a test on each side fails if the vocabulary is
+    inlined or shadowed. This is the plugin side of that.
+    """
+
+    def test_the_resolver_defines_no_kind_list_of_its_own(self):
+        """The literal shape of the 4.1 requirement. A local tuple of kinds
+        would pass every behavioural test in this file and still be the defect,
+        because it only diverges once someone edits one side."""
+        src = (
+            pathlib.Path(__file__).resolve().parent.parent / "scripts" / "observers_resolve.py"
+        ).read_text(encoding="utf-8")
+        code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("#"))
+        for kind in ("spec-change", "architecture-change", "dependency-update", "auth-change"):
+            assert kind not in code, (
+                f"{kind!r} is written into the resolver — the vocabulary must be imported "
+                "from otaman_core.observers, not copied"
+            )
+
+    def test_absent_triggers_expands_to_CORES_emittable_set(self):
+        """D2's default is core's to define. Asserted by identity with the
+        constant rather than by a hand-written list of eight."""
+        from otaman_core.observers import EMITTABLE_KINDS
+
+        for kind in EMITTABLE_KINDS:
+            res = resolve_observers({"observers": ["watcher"]}, [kind])
+            assert res.recipients == ["watcher"], f"{kind} did not reach a bare-name observer"
+
+    def test_a_kind_core_does_not_declare_is_refused_in_a_DECLARATION(self):
+        """New strictness inherited from core: the old local parser accepted
+        any string as a trigger, so `security-change` — which is not a kind at
+        all — was honoured and simply never matched. Silent."""
+        res = resolve_observers(
+            {"observers": [{"role": "watcher", "triggers": ["security-change"]}]},
+            ["code-change"],
+        )
+        assert res.exit_code == EXIT_REFUSED
+        assert "unknown kind" in res.refusal
+
+    def test_a_kind_core_does_not_declare_is_DRIFT_when_the_CALLER_emits_it(self):
+        """The other direction, and a different fault with a different fix: the
+        operator's config is fine and OUR derivation is wrong. It gets its own
+        exit code so the hook does not report a code bug as a config error."""
+        res = resolve_observers({"observers": ["watcher"]}, ["invented-change"])
+        assert res.exit_code == EXIT_VOCABULARY_DRIFT
+        assert "invented-change" in res.drift
+        assert res.recipients == [], "nothing may be notified on a vocabulary we do not trust"
+
+    def test_drift_is_reported_as_a_BUG_not_as_a_config_problem(self, tmp_path):
+        pf = tmp_path / "platform.yaml"
+        pf.write_text("observers:\n  - watcher\n", encoding="utf-8")
+        out = subprocess.run(
+            [sys.executable, str(RESOLVER), str(pf), "invented-change"],
+            capture_output=True,
+            text=True,
+        )
+        assert out.returncode == EXIT_VOCABULARY_DRIFT
+        assert "BUG" in out.stderr
+        assert "code fix, not a config change" in out.stderr
+
+    def test_an_unemittable_kind_is_NAMED_rather_than_left_looking_healthy(self):
+        """D4/D5: `pr` validates and can never fire, so a subscription to it is
+        correct, silent and undiagnosable unless something says so. Read from
+        core's `unemittable`, not from a local notion of what cannot fire."""
+        from otaman_core.observers import PENDING_REMOVAL
+
+        assert PENDING_REMOVAL, "this test is meaningless once PENDING_REMOVAL empties"
+        res = resolve_observers(
+            {"observers": [{"role": "watcher", "triggers": list(PENDING_REMOVAL)}]},
+            ["code-change"],
+        )
+        assert res.unemittable == sorted(PENDING_REMOVAL)
+
+    def test_the_unemittable_note_reaches_stderr(self, tmp_path):
+        from otaman_core.observers import PENDING_REMOVAL
+
+        pf = tmp_path / "platform.yaml"
+        pf.write_text(
+            "observers:\n  - role: watcher\n    triggers:\n"
+            + "".join(f"      - {k}\n" for k in PENDING_REMOVAL),
+            encoding="utf-8",
+        )
+        out = subprocess.run(
+            [sys.executable, str(RESOLVER), str(pf), "code-change"],
+            capture_output=True,
+            text=True,
+        )
+        assert "can never fire" in out.stderr
+        for kind in PENDING_REMOVAL:
+            assert kind in out.stderr
+
+    def test_stray_keys_are_refused(self):
+        """Also inherited. A typo'd key used to be ignored, which is how a
+        `trigger:` singular would silently subscribe to everything."""
+        res = resolve_observers(
+            {"observers": [{"role": "watcher", "trigger": ["code-change"]}]},
+            ["code-change"],
+        )
+        assert res.exit_code == EXIT_REFUSED
+        assert "unknown key" in res.refusal
