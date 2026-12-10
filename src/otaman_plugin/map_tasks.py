@@ -45,11 +45,14 @@ from otaman_core.bus_stem import build_stem  # the ONE stem writer
 # here rather than shipped as a message that fails validation downstream.
 _GATE_WAIVED_SLUG = re.compile(r"^[a-z][a-z0-9-]*[a-z0-9]$")
 
-#: A task line's repo annotation. Used ONLY to tell a DROP (annotated for a
-#: repo that resolved to nobody — the haulops silence) from a line that is
-#: legitimately nobody's. Owner resolution itself is `map_tasks_to_owners`;
-#: this must not become a second implementation of it.
-_ANNOTATION_RE = re.compile(r"@otaman-[a-z0-9-]+", re.IGNORECASE)
+#: `_ANNOTATION_RE` was deleted with this change. It existed to tell a DROP
+#: from a line that is legitimately nobody's, by re-searching the task text for
+#: an annotation — and its own comment warned it "must not become a second
+#: implementation" of resolution. It was worse than that: the parser stripped
+#: the annotation out of the field it searched, so it matched only annotations
+#: the parser had FAILED to parse, and reported zero drops for the very
+#: haulops case it was written for. The resolver now records `drop_reason`
+#: where the decision is made. Do not reintroduce a regex here.
 
 
 def _owner_map(entries: Any) -> dict[str, str]:
@@ -103,93 +106,231 @@ def load_platform_config(project_root: Path) -> dict[str, Any]:
     return {}
 
 
-def parse_tasks_md(tasks_path: Path) -> list[dict[str, Any]]:
-    """Parse a tasks.md file into structured task items.
+#: Routing provenance, recorded at resolution time rather than re-derived.
+#: 2.5 needs counts separated by HOW a task was routed, and a count derived
+#: after the fact from the same text the resolver already consumed is how the
+#: drop detector went dead — a derived value recovered by re-parsing.
+ROUTED_BY_ANNOTATION = "annotation"
+ROUTED_BY_HEADER = "header"
 
-    Supports formats:
-    - [ ] Task description
-    - [ ] Task description @repo-name
-    - [ ] **repo-name**: Task description
-    - Markdown headers as task groups
+#: Group headers that must never dispatch to a code-repo agent (2.4). These
+#: are stages owned by the specs author or by a human: a task under them is
+#: not implementation work, and sending it to an implementer is how a
+#: verification gate gets "done" by the agent it was meant to check.
+_NON_DISPATCH_GROUP_RE = re.compile(
+    r"\b(verification|verify|human|hitl|questions? stage|sign-?off|approval)\b",
+    re.IGNORECASE,
+)
+
+
+def _task_blocks(content: str) -> list[tuple[str, bool, str]]:
+    """Split tasks.md into ``(block_text, done, group)`` triples.
+
+    1.1: a task is a BLOCK — its first line plus every continuation line
+    under it — not a single line. The previous parser read one line and
+    discarded the rest, so an annotation, a STOP-AT, or anything else written
+    on a continuation line was invisible to routing. tasks.md in this program
+    routinely wraps: the sequenced-assignment tasks alone carry four
+    continuation lines each.
     """
-    content = tasks_path.read_text(encoding="utf-8")
-    tasks: list[dict[str, Any]] = []
-    current_group = ""
+    blocks: list[tuple[str, bool, str]] = []
+    group = ""
+    cur: list[str] | None = None
+    cur_done = False
+    cur_group = ""
+
+    def flush() -> None:
+        nonlocal cur
+        if cur is not None:
+            blocks.append(("\n".join(cur).strip(), cur_done, cur_group))
+            cur = None
 
     for line in content.splitlines():
         stripped = line.strip()
 
-        # Track group headers
-        header_match = re.match(r"^#{1,3}\s+(.+)", stripped)
-        if header_match:
-            current_group = header_match.group(1).strip()
+        header = re.match(r"^#{1,6}\s+(.+)", stripped)
+        if header:
+            flush()
+            group = header.group(1).strip()
             continue
 
-        # Match task items: - [ ] or - [x]
-        task_match = re.match(r"^-\s+\[([ xX])\]\s+(.+)", stripped)
-        if not task_match:
+        item = re.match(r"^-\s+\[([ xX])\]\s+(.+)", stripped)
+        if item:
+            flush()
+            cur, cur_done, cur_group = [item.group(2).strip()], item.group(1).lower() == "x", group
             continue
 
-        done = task_match.group(1).lower() == "x"
-        task_text = task_match.group(2).strip()
+        if cur is None:
+            continue
+        if not stripped:
+            # A blank line does NOT end a block: a wrapped task with a blank
+            # line before its continuation is common, and treating it as a
+            # terminator was how half of a task's text went missing.
+            cur.append("")
+            continue
+        if re.match(r"^-\s+\[[ xX]\]", stripped) or stripped.startswith("#"):
+            flush()
+            continue
+        cur.append(stripped)
 
-        # Try to extract repo hint from @repo-name
-        repo_hint = None
-        at_match = re.search(r"@([\w-]+)\s*$", task_text)
+    flush()
+    return blocks
+
+
+def parse_tasks_md(tasks_path: Path) -> list[dict[str, Any]]:
+    """Parse a tasks.md file into structured task items.
+
+    Supports:
+    - [ ] Task description
+    - [ ] Task description @repo-name            (annotation ANYWHERE in the block)
+    - [ ] **repo-name**: Task description
+    - Markdown headers as task groups, retained as a routing candidate (1.3)
+
+    Each item carries:
+      text        the first line, with the annotation and bold prefix removed
+      block       the whole block, VERBATIM — annotation included
+      annotation  the repo named by an annotation anywhere in the block, or None
+      group       the section header it sits under
+      done        whether it is ticked
+    """
+    content = tasks_path.read_text(encoding="utf-8")
+    tasks: list[dict[str, Any]] = []
+
+    for block, done, group in _task_blocks(content):
+        first_line = block.splitlines()[0].strip() if block else ""
+        text = first_line
+        annotation = None
+
+        # 1.2: the annotation is recognised ANYWHERE in the block, not only at
+        # the end of the first line. The old anchor was `@([\w-]+)\s*$` on the
+        # first line (was map_tasks.py:137), so `... @otaman-plugin and then
+        # more words` parsed as unannotated — measured, and it then reached the
+        # right owner only by accident through the keyword matcher D1 deletes.
+        at_match = re.search(r"@([A-Za-z0-9][\w-]*)", block)
         if at_match:
-            repo_hint = at_match.group(1)
-            task_text = task_text[: at_match.start()].strip()
+            annotation = at_match.group(1)
+            # Strip it from the DISPLAY text only when it trails the first
+            # line, preserving the previous rendering for the common case.
+            trailing = re.search(r"\s*@([A-Za-z0-9][\w-]*)\s*$", first_line)
+            if trailing:
+                text = first_line[: trailing.start()].strip()
 
-        # Try to extract repo hint from **repo-name**: prefix
-        bold_match = re.match(r"\*\*([\w-]+)\*\*:\s*(.+)", task_text)
+        bold_match = re.match(r"\*\*([\w-]+)\*\*:\s*(.+)", text)
         if bold_match:
-            repo_hint = bold_match.group(1)
-            task_text = bold_match.group(2).strip()
+            annotation = annotation or bold_match.group(1)
+            text = bold_match.group(2).strip()
 
         tasks.append(
             {
-                "text": task_text,
+                "text": text,
+                "block": block,
                 "done": done,
-                "group": current_group,
-                "repo_hint": repo_hint,
+                "group": group,
+                "annotation": annotation,
+                # Kept for callers that read it; it is the annotation, never a
+                # guess. `infer_repo_from_task` and its keyword sets are gone
+                # (design D1) and there is deliberately no flag to revive them.
+                "repo_hint": annotation,
             }
         )
 
     return tasks
 
 
-def infer_repo_from_task(task_text: str, repo_names: list[str]) -> str | None:
-    """Try to infer which repo a task belongs to from keywords in the task text."""
-    text_lower = task_text.lower()
-    for name in repo_names:
-        if name.lower() in text_lower:
-            return name
-    # Common keyword heuristics
-    frontend_keywords = {"ui", "component", "page", "frontend", "css", "layout", "view"}
-    backend_keywords = {"endpoint", "api", "database", "migration", "model", "service", "handler"}
-    if any(kw in text_lower for kw in frontend_keywords):
-        for name in repo_names:
-            if any(hint in name.lower() for hint in ("web", "frontend", "app", "ui")):
-                return name
-    if any(kw in text_lower for kw in backend_keywords):
-        for name in repo_names:
-            if any(hint in name.lower() for hint in ("api", "service", "backend", "server")):
-                return name
-    return None
+def _candidates_in(haystack: str, names: list[str]) -> list[str]:
+    """Known names mentioned in *haystack*, longest first.
+
+    Longest-first matters: `otaman-core` must not be reported as a competitor
+    of `otaman-core-extras` merely because one contains the other.
+    """
+    found: list[str] = []
+    for name in sorted(names, key=len, reverse=True):
+        if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", haystack, re.IGNORECASE):
+            if not any(name in f for f in found):
+                found.append(name)
+    return found
+
+
+def resolve_task_owner(
+    task: dict[str, Any],
+    ownership: dict[str, str],
+    *,
+    specs_repo: str | None = None,
+) -> dict[str, Any]:
+    """Resolve one task to ``(repo, owner, routed_by)`` and report a drop.
+
+    Precedence, and nothing else (2.1): ANNOTATION, then the section HEADER,
+    then unrouted. `infer_repo_from_task` is deleted — it matched a bare
+    substring of the task text, so a docs task mentioning "component" routed to
+    otaman-web and a plugin task mentioning otaman-core routed to core-agent.
+    It had zero test coverage.
+    """
+    repo_names = list(ownership.keys())
+    owners = {v for v in ownership.values() if v}
+
+    task.setdefault("drop_reason", None)
+    task["routed_by"] = None
+
+    annotation = task.get("annotation")
+    if annotation:
+        if annotation in ownership:
+            task["repo"], task["owner"] = annotation, ownership[annotation]
+            task["routed_by"] = ROUTED_BY_ANNOTATION
+            return task
+        # 2.3: an annotation naming a repo with no owner is a DROP — someone
+        # asked and nobody got it — and resolution STOPS. Falling through to
+        # the header would silently reassign work that named its destination.
+        task["repo"], task["owner"] = annotation, ""
+        task["drop_reason"] = f"annotated @{annotation}, which resolves to no owner"
+        return task
+
+    group = task.get("group") or ""
+    if group:
+        # 2.4: a stage owned by the specs author or a human never dispatches to
+        # a code-repo agent, however many repo names its title happens to
+        # contain.
+        if _NON_DISPATCH_GROUP_RE.search(group) or (
+            specs_repo and specs_repo.lower() in group.lower()
+        ):
+            task["repo"], task["owner"] = None, ""
+            task["drop_reason"] = None
+            return task
+
+        hits = _candidates_in(group, repo_names)
+        agent_hits = [a for a in sorted(owners) if _candidates_in(group, [a])]
+        resolved = {ownership[h] for h in hits} | set(agent_hits)
+
+        if len(resolved) > 1:
+            # 2.2: iteration order never decides. Two owners at one precedence
+            # level is ambiguity, and guessing one is how a dispatch becomes
+            # undebuggable — the competitors are named instead.
+            task["repo"], task["owner"] = None, ""
+            task["drop_reason"] = (
+                "group header names more than one owner ("
+                + ", ".join(sorted(resolved))
+                + "); refusing to pick one"
+            )
+            return task
+        if len(resolved) == 1:
+            owner = next(iter(resolved))
+            task["repo"] = hits[0] if hits else None
+            task["owner"] = owner
+            task["routed_by"] = ROUTED_BY_HEADER
+            return task
+
+    task["repo"], task["owner"] = None, ""
+    return task
 
 
 def map_tasks_to_owners(
     tasks: list[dict[str, Any]],
     ownership: dict[str, str],
+    *,
+    specs_repo: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Map each task to a repo owner. Returns enriched task list."""
-    repo_names = list(ownership.keys())
+    """Map each task to a repo owner. Returns the enriched task list."""
     for task in tasks:
-        repo = task.get("repo_hint")
-        if not repo:
-            repo = infer_repo_from_task(task["text"], repo_names)
-        task["repo"] = repo
-        task["owner"] = ownership.get(repo, "") if repo else ""
+        resolve_task_owner(task, ownership, specs_repo=specs_repo)
     return tasks
 
 
@@ -790,7 +931,12 @@ def main() -> int:
         )
         return 0
 
-    tasks = map_tasks_to_owners(tasks, ownership)
+    # 2.4 needs to know which repo is the specs repo, so a group header naming
+    # it never dispatches to a code-repo agent. Derived from config rather than
+    # hardcoded: the specs repo is `specs.path`'s basename.
+    _specs_path = (config.get("specs") or {}).get("path") or ""
+    specs_repo = Path(_specs_path).name or None
+    tasks = map_tasks_to_owners(tasks, ownership, specs_repo=specs_repo)
 
     # Consult the bus BEFORE assigning: a task whose completion is already
     # filed is done for dispatch purposes, even though tasks.md has not been
@@ -805,11 +951,17 @@ def main() -> int:
     # line is legitimately nobody's and is not counted here. This is exactly
     # the haulops silence — @otaman-haulops-firmware resolved to nothing and
     # was skipped without a word.
-    dropped = [
-        t_["text"]
-        for t_ in tasks
-        if not t_.get("owner") and _ANNOTATION_RE.search(t_.get("text", ""))
-    ]
+    #
+    # READ FROM THE RESOLVER, not re-derived. This list used to be built by
+    # re-searching `t["text"]` for an annotation — and the parser had already
+    # STRIPPED the annotation out of that field, so the search could only ever
+    # match an annotation the parser had failed to parse. Measured on the exact
+    # fixture the comment above describes: `@otaman-haulops-firmware` resolved
+    # to nobody and was reported as zero drops. The fix for the haulops silence
+    # had never once fired for the haulops case. `drop_reason` is recorded at
+    # resolution time by whoever decided it, which is the only place that knows.
+    dropped = [t_["text"] for t_ in tasks if t_.get("drop_reason")]
+    drop_reasons = [f"{t_['text']} — {t_['drop_reason']}" for t_ in tasks if t_.get("drop_reason")]
 
     # Create bus messages
     envelope_section, envelope_problems = envelope_block(tasks_path)
@@ -826,6 +978,12 @@ def main() -> int:
         "by_owner": {},
         "unassigned_tasks": [t["text"] for t in tasks if not t.get("owner")],
         "bus_messages_created": created,
+        # 2.5: counts separated by HOW a task was routed. "N assigned" cannot
+        # distinguish a task that named its destination from one inferred off a
+        # section header, and those carry very different confidence.
+        "routed_annotated": sum(1 for t in tasks if t.get("routed_by") == ROUTED_BY_ANNOTATION),
+        "routed_header": sum(1 for t in tasks if t.get("routed_by") == ROUTED_BY_HEADER),
+        "unrouted": sum(1 for t in tasks if not t.get("routed_by")),
     }
 
     by_owner: dict[str, list[str]] = defaultdict(list)
@@ -836,6 +994,7 @@ def main() -> int:
     report["dispatched"] = len(created)
     report["dropped"] = len(dropped)
     report["dropped_tasks"] = dropped
+    report["drop_reasons"] = drop_reasons
     report["filed_complete"] = len(filed_complete)
     report["already_live"] = len(already_live)
     report["already_live_tasks"] = already_live
@@ -851,8 +1010,9 @@ def main() -> int:
     # Counts on every run, on stderr so they are visible even when stdout is
     # consumed as JSON. A verb that did work says what it did.
     print(
-        f"{len(created)} dispatched to {len(report['by_owner'])} agent(s); "
-        f"{report['assigned']} task(s) assigned, {report['dropped']} dropped, "
+        f"[{feature_name}] {len(created)} dispatched to {len(report['by_owner'])} agent(s); "
+        f"{report['routed_annotated']} annotated, {report['routed_header']} header-routed, "
+        f"{report['unrouted']} unrouted, {report['dropped']} dropped, "
         f"{len(filed_complete)} filed-complete, skipped, "
         f"{len(already_live)} already live, skipped, "
         f"{len(retracted)} re-dispatched after retraction",
@@ -892,8 +1052,8 @@ def main() -> int:
             "resolved to no owner — they were NOT dispatched:",
             file=sys.stderr,
         )
-        for text in dropped:
-            print(f"  - {text}", file=sys.stderr)
+        for line in drop_reasons:
+            print(f"  - {line}", file=sys.stderr)
         print(
             "Check that each annotated repo appears in platform.yaml repos[] with an owner.",
             file=sys.stderr,
@@ -902,12 +1062,37 @@ def main() -> int:
         return 5
 
     if not created:
-        # Tasks existed, none were for anyone here. Stated, not disguised.
-        report["outcome"] = "nothing-to-dispatch"
-        print(
-            f"0 dispatched: none of the {len(tasks)} task(s) are annotated for a known repo",
-            file=sys.stderr,
-        )
+        # 2.5, obligation 2: say WHY nothing was dispatched. The old line
+        # claimed "none of the N task(s) are annotated for a known repo" for
+        # every zero, which is false whenever the tasks WERE annotated and
+        # resolved — and spec-agent observed exactly that co-occurring with
+        # "N task(s) assigned" in one run (D7, corrected in specs #580). A
+        # change whose tasks are all complete yields assigned>0 and created==0,
+        # so the two lines contradicted each other and the second one lied.
+        #
+        # These are DIFFERENT EVENTS with different fixes and must not share a
+        # sentence: nothing left to do, versus work nobody owns.
+        pending = [t for t in tasks if not t["done"]]
+        skipped = len(filed_complete) + len(already_live)
+        if not pending:
+            cause = f"all {len(tasks)} task(s) are already complete"
+            report["outcome"] = "all-complete"
+        elif skipped and skipped >= len(pending):
+            cause = (
+                f"all {len(pending)} pending task(s) were skipped as already filed "
+                f"or already live on the bus"
+            )
+            report["outcome"] = "all-skipped"
+        elif report["unrouted"]:
+            cause = (
+                f"{report['unrouted']} of {len(tasks)} task(s) resolved to no owner "
+                "— no annotation, and no group header naming one"
+            )
+            report["outcome"] = "nothing-to-dispatch"
+        else:
+            cause = "no bus message was produced for any resolved task"
+            report["outcome"] = "nothing-to-dispatch"
+        print(f"[{feature_name}] 0 dispatched: {cause}", file=sys.stderr)
         print(json.dumps(report, indent=2))
         return 0
 
