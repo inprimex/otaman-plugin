@@ -469,3 +469,107 @@ class TestTwoTwoTheVocabularyHasONEHome:
         )
         assert res.exit_code == EXIT_REFUSED
         assert "unknown key" in res.refusal
+
+
+#: The shared declaration table seam 4.1 and gate 5.1 are both about: every row
+#: must be accepted by BOTH core's parser and this consumer, or refused by both.
+#: A row accepted by one and refused by the other is the drift this whole change
+#: exists to delete.
+#:
+#: Provenance: core-agent measured these against the #138 resolver and found 7 of
+#: 14 diverging, every one in the same direction — the hook accepting what canon
+#: refuses (20261210T110640). They re-ran it after 2.2 and got 15/15
+#: (20261210T112019); this pins that result so it cannot quietly regress between
+#: now and spec-agent's 5.1.
+SHARED_ROWS: list[tuple[str, object]] = [
+    ("bare name", "cto-reviewer"),
+    ("role only", {"role": "cto-reviewer"}),
+    ("role + triggers", {"role": "cto-reviewer", "triggers": ["code-change", "ci-change"]}),
+    ("role + pending-removal kind", {"role": "cto-reviewer", "triggers": ["pr"]}),
+    ("explicitly empty triggers", {"role": "cto-reviewer", "triggers": []}),
+    ("unknown kind", {"role": "cto-reviewer", "triggers": ["nope"]}),
+    ("stray key", {"role": "cto-reviewer", "nope": 1}),
+    ("MISSPELLED triggers", {"role": "cto-reviewer", "trigers": ["ci-change"]}),
+    ("no role", {"triggers": ["code-change"]}),
+    ("nested list", ["cto-reviewer"]),
+    ("uppercase bare name", "CTO-Reviewer"),
+    ("uppercase role", {"role": "CTO-Reviewer"}),
+    ("leading digit", "9lives"),
+    ("padded name", "  cto-reviewer  "),
+    ("one-character name", "r"),
+]
+
+
+class TestTheSharedRowTableAgreesWithCANON:
+    """Seam 4.1 from the consumer side, and a local stand-in for gate 5.1.
+
+    Asserted as a PAIR per row rather than as two independent suites, because
+    each side passing its own fixtures is precisely how the hook and the schema
+    drifted for months.
+    """
+
+    @staticmethod
+    def _core_accepts(item: object) -> bool:
+        from otaman_core.observers import ObserversError, parse_observers
+
+        try:
+            parse_observers({"observers": [item]})
+        except ObserversError:
+            return False
+        return True
+
+    @staticmethod
+    def _hook_accepts(item: object) -> bool:
+        return resolve_observers({"observers": [item]}, ["code-change"]).exit_code != EXIT_REFUSED
+
+    @pytest.mark.parametrize("label,item", SHARED_ROWS, ids=[r[0] for r in SHARED_ROWS])
+    def test_each_row_is_accepted_by_both_or_refused_by_both(self, label, item):
+        core = self._core_accepts(item)
+        hook = self._hook_accepts(item)
+        assert core == hook, (
+            f"{label!r} diverges: core accepts={core}, hook accepts={hook}. "
+            "A row accepted by one side and refused by the other is what gate 5.1 fails on."
+        )
+
+    def test_the_table_still_covers_both_verdicts(self):
+        """A table that drifted to all-accept or all-refuse would pass the
+        pairwise test above while asserting nothing."""
+        verdicts = {self._core_accepts(item) for _, item in SHARED_ROWS}
+        assert verdicts == {True, False}, "the shared table no longer exercises both outcomes"
+
+
+class TestTheMisspelledTriggersKeyCannotSILENTLYWiden:
+    """The one divergence that was not cosmetic (core-agent, 20261210T110640).
+
+    `trigers:` instead of `triggers:` — one character. Under the #138 parser the
+    key was simply absent, so D2's absent-means-ALL branch fired and a narrow
+    subscription became a subscription to every kind. It read as correct in the
+    file, the author was notified for every commit, and nothing said why.
+
+    Same class as the router `local-only` vs `local_only_classes` defect
+    (20261210T080501): a misspelled key that is silently unguarded. It is also
+    the pmeets incident wearing the other hat — 20261008T090540 was two
+    observers producing five recipients; this is one observer producing
+    notification on everything.
+    """
+
+    TYPO = {"role": "cto-reviewer", "trigers": ["ci-change"]}
+
+    def test_it_is_refused_rather_than_widened(self):
+        res = resolve_observers({"observers": [self.TYPO]}, ["ci-change"])
+        assert res.exit_code == EXIT_REFUSED
+        assert "trigers" in res.refusal, "the refusal must name the misspelling"
+
+    @pytest.mark.parametrize("kind", ["code-change", "dockerfile-change", "auth-change"])
+    def test_it_notifies_NOBODY_on_a_kind_the_author_did_not_ask_for(self, kind):
+        """The measured symptom directly: three kinds the author never named,
+        each of which used to produce a recipient."""
+        res = resolve_observers({"observers": [self.TYPO]}, [kind])
+        assert res.recipients == [], f"a one-character typo still widens the subscription to {kind}"
+
+    def test_the_correctly_spelled_key_still_scopes_narrowly(self):
+        """The control. If this also refused, the fix would be 'refuse
+        everything', which is not a fix."""
+        ok = {"role": "cto-reviewer", "triggers": ["ci-change"]}
+        assert resolve_observers({"observers": [ok]}, ["ci-change"]).recipients == ["cto-reviewer"]
+        assert resolve_observers({"observers": [ok]}, ["code-change"]).recipients == []
