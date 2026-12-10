@@ -15,12 +15,28 @@ jobs:
   lint:
     # ce-lint-standard: ruff is the single linter+formatter for CE repos.
     # Pinned exact version per F182 doctrine; config lives in pyproject.toml.
+    #
+    # The version comes from pyproject's dev group, NOT from a number repeated
+    # here. `pipx install ruff==<n>` meant the pin existed in two places that
+    # nothing kept equal — and they were not equal: this job ran 0.16.3 while
+    # the ruled fleet version, and the ruff on my machine, was 0.16.9. Same
+    # shape as core's lint job, which reads the group.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install ruff (pinned)
-        run: pipx install ruff==0.16.3
+      # Reads the ONE pin out of pyproject rather than repeating the number.
+      # `uv sync` cannot be used here: this job checks out otaman-plugin alone
+      # and the package depends on the otaman-core SIBLING, so resolution fails
+      # in a bare checkout — measured, not assumed. Extracting the pin keeps the
+      # single home without making the lint job set up a workspace it does not
+      # otherwise need.
+      - name: Install ruff at the pinned version
+        run: |
+          VERSION="$(grep -oE 'ruff==[0-9]+\.[0-9]+\.[0-9]+' pyproject.toml | head -1)"
+          test -n "$VERSION" || { echo "::error::no exact ruff pin found in pyproject.toml"; exit 1; }
+          echo "installing $VERSION"
+          pipx install "$VERSION"
 
       - name: ruff check
         run: ruff check .
