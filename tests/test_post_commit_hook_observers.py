@@ -192,7 +192,7 @@ observers:
       - ci-change
   - role: security-observer
     triggers:
-      - security-change
+      - dependency-update
 repos:
   - name: acme-widget
     path: ../acme-widget
@@ -261,11 +261,11 @@ class TestAMapShapedObserversBlockIsHonouredWithItsTriggerScoping:
         root, repo = _tenant(tmp_path, MAP_SHAPED)
         _run(root, repo)
         names = " ".join(m.name for m in _messages(root))
-        for trigger in ("code-change", "ci-change", "security-change"):
+        for trigger in ("code-change", "ci-change", "dependency-update"):
             assert trigger not in names
         for m in _messages(root):
             head = m.read_text(encoding="utf-8").split("---")[1]
-            for trigger in ("code-change", "ci-change", "security-change"):
+            for trigger in ("code-change", "ci-change", "dependency-update"):
                 assert trigger not in head, f"{trigger} reached the frontmatter"
 
     def test_a_FLAT_block_still_works(self, tmp_path):
@@ -362,38 +362,190 @@ repos:
     def test_an_explicitly_empty_triggers_list_is_refused_through_the_hook(self, tmp_path):
         """D2's consequence, end to end: `triggers: []` is a config mistake,
         not a silent subscription to nothing."""
-        root, repo = _tenant(tmp_path, "observers:\n  - role: w\n    triggers: []\n")
+        root, repo = _tenant(tmp_path, "observers:\n  - role: watcher\n    triggers: []\n")
         result = _run(root, repo)
         assert _messages(root) == []
         assert "empty" in result.stderr.lower()
 
 
-class TestTheDefenceInDepthIsActuallyREACHABLE:
-    """Sabotage caught these as untested: with a map-shaped block the refusal
-    fires first, so nothing downstream of it could be exercised that way.
+class TestCanonsRoleShapeNowSCREENSWhatTheGuardsUsedToCatch:
+    """This class used to be called ...IsActuallyREACHABLE, and the rename is
+    the finding.
 
-    But both guards are reachable by a flat entry that is still not a usable
-    agent name — which is the realistic case anyway, since the refusal only
-    screens for `:`."""
+    Its two cases — `- two words` and `- agent/foo` — were chosen because they
+    pass the old parser's `:` screen and are still not usable agent names, so
+    they were the only realistic way to reach the hook's downstream guards (the
+    space/colon refusal, and filename slugification).
 
-    def test_a_name_with_a_SPACE_is_refused_before_frontmatter(self, tmp_path):
-        """Passes the `:` screen, would still break the `to:` line's meaning
-        and the filename. The guard, not the refusal, catches this."""
+    Adopting `otaman_core.observers` in 2.2 made both inputs REFUSALS at parse
+    time, because canon's `ROLE_PATTERN` (`^[a-z][a-z0-9-]{1,63}$`) permits
+    neither a space nor a slash. So the guards are now unreachable VIA THE
+    OBSERVERS PATH.
+
+    That is the right trade and not a loss of coverage: a row this consumer
+    accepted while core's schema refused it would be a NEW drift row, and the
+    5.1 gate asserts exactly that the two sides accept and refuse the same
+    table. `agent/foo` is not a legal role, so honouring it was the bug.
+
+    THE GUARDS STAY in the hook. Same reasoning design D5 gives for keeping the
+    hook's refusal after config-time validation exists: a detector that assumes
+    its upstream check ran is not a detector. If the resolver is ever swapped
+    again, the guards are what stands between a bad value and the frontmatter.
+    They are dead weight that costs nothing and the next parser change is
+    exactly when they stop being dead.
+    """
+
+    def test_a_name_with_a_SPACE_is_refused(self, tmp_path):
+        """Still refused, still writes nothing — by canon's role shape now
+        rather than by the hook's own screen."""
         root, repo = _tenant(tmp_path, "observers:\n  - two words\n")
         result = _run(root, repo)
         assert _messages(root) == []
-        assert "not a usable agent name" in result.stderr
+        assert "must match" in result.stderr
+        assert "two words" in result.stderr, "the refusal must name the offending value"
 
-    def test_a_name_needing_SLUGIFY_keeps_the_real_value_in_to(self, tmp_path):
-        """The reporter's design intent: sanitise the FILENAME, never the
-        recipient. `agent/foo` is a legal YAML scalar and a bad path
-        component."""
+    def test_a_name_with_a_SLASH_is_refused_rather_than_slugified(self, tmp_path):
+        """The behaviour change worth stating out loud. The original reporter's
+        intent was 'sanitise the FILENAME, never the recipient', which was
+        right while `agent/foo` was a legal-but-awkward role. Under canon it is
+        not a legal role at all, so the honest answer is a refusal, not a
+        sanitised path."""
         root, repo = _tenant(tmp_path, "observers:\n  - agent/foo\n")
+        result = _run(root, repo)
+        assert _messages(root) == [], "a role canon refuses must not reach the bus"
+        assert "agent/foo" in result.stderr
+        assert "must match" in result.stderr
+
+    def test_the_guards_are_still_PRESENT_even_though_canon_screens_first(self):
+        """Asserted on the source, because behaviour cannot reach them any
+        more. Deleting them would be removing the only thing that catches a
+        bad value if the resolver is replaced."""
+        body = HOOK.read_text(encoding="utf-8")
+        assert "not a usable agent name" in body, "the downstream recipient guard was deleted"
+        assert "PRIMARY_SLUG" in body, "filename slugification was deleted"
+
+    def test_a_legal_role_with_a_hyphen_still_works(self, tmp_path):
+        """The shape canon DOES permit, so the screen is not simply refusing
+        everything interesting."""
+        root, repo = _tenant(tmp_path, "observers:\n  - cto-reviewer-2\n")
         result = _run(root, repo)
         msgs = _messages(root)
         assert len(msgs) == 1, result.stderr
-        assert "/" not in msgs[0].name, "an unslugified name reached the path"
-        assert "agent-foo" in msgs[0].name
-        assert "to: agent/foo" in msgs[0].read_text(encoding="utf-8"), (
-            "the recipient was mangled; only the filename should be slugified"
+        assert "to: cto-reviewer-2" in msgs[0].read_text(encoding="utf-8")
+
+
+class TestTwoTwoTheHookAndCANONAgreeOnTheVocabulary:
+    """2.2 / seam 4.1 / the consumer half of spec-agent's 5.5 gate.
+
+    5.5 asserts that the declarable kinds and the consumer-emittable kinds are
+    equal, and that the test fails if either side gains a kind alone. This
+    asserts it from the consumer, against core's constant — so the hook cannot
+    grow a kind canon does not know, and canon cannot grow one nothing emits,
+    without a red test here.
+    """
+
+    @staticmethod
+    def _kinds_the_hook_can_emit() -> set[str]:
+        """Every kind the hook's derivation can assign, read out of its source.
+
+        Deliberately parsed from the script rather than listed here: a list in
+        this file would be the third copy of the vocabulary.
+        """
+        import re
+
+        body = HOOK.read_text(encoding="utf-8")
+        code = "\n".join(ln for ln in body.splitlines() if not ln.lstrip().startswith("#"))
+        appended = set(re.findall(r'TRIGGERS="\$TRIGGERS ([a-z][a-z0-9-]*)"', code))
+        assigned = set(re.findall(r'TRIGGERS="([a-z][a-z0-9-]*)"', code))
+        return appended | assigned
+
+    def test_the_hook_emits_exactly_what_core_declares_emittable(self):
+        from otaman_core.observers import EMITTABLE_KINDS
+
+        emitted = self._kinds_the_hook_can_emit()
+        assert emitted, "could not read any kind out of the hook — the extractor is broken"
+        assert emitted == set(EMITTABLE_KINDS), (
+            "the hook's derivation and otaman_core.observers.EMITTABLE_KINDS have "
+            f"diverged. only the hook: {sorted(emitted - set(EMITTABLE_KINDS))}; "
+            f"only core: {sorted(set(EMITTABLE_KINDS) - emitted)}"
         )
+
+    def test_the_hook_never_emits_a_kind_pending_removal(self):
+        """`pr` is declarable and unemittable by design (D4). If the hook ever
+        emits it, the asymmetry 5.5 exists to catch has flipped sides."""
+        from otaman_core.observers import PENDING_REMOVAL
+
+        emitted = self._kinds_the_hook_can_emit()
+        for kind in PENDING_REMOVAL:
+            assert kind not in emitted, f"the hook now emits {kind!r}, which is pending removal"
+
+    def test_the_hook_probes_the_SUBMODULE_not_the_package(self):
+        """An installed venv can import `otaman_core` from a bundle predating
+        core #137 and still raise on `otaman_core.observers` — reproduced on
+        this tenant, reported in 20261210T104743. A package-level probe returns
+        an interpreter that cannot run the resolver."""
+        import re
+
+        body = HOOK.read_text(encoding="utf-8")
+        calls = re.findall(r"resolve_otaman_python\s+\S+\s+(\S+)", body)
+        assert calls, "the hook no longer resolves an interpreter at all"
+        assert all(m == "otaman_core.observers" for m in calls), (
+            "the probe must name the SUBMODULE; `otaman_core` alone passes on an "
+            f"interpreter that cannot import the shape. got: {calls}"
+        )
+        # Asserted on the call, not on the file: a sabotage that weakened the
+        # probe to `otaman_core` went undetected while this test matched the
+        # explanatory COMMENT above it, which still said the right thing.
+
+    def test_the_hook_carries_no_kind_list_for_SCOPING(self):
+        """The derivation (file pattern -> kind) stays in the hook; deciding
+        which kinds EXIST does not. A membership test against a local list
+        would be the shadowed vocabulary 4.1 forbids."""
+        body = HOOK.read_text(encoding="utf-8")
+        code = "\n".join(ln for ln in body.splitlines() if not ln.lstrip().startswith("#"))
+        assert "EMITTABLE_KINDS" not in code, (
+            "the hook should pass its kinds to the resolver, which reads core's "
+            "constant — not inline the constant's name into bash"
+        )
+
+
+class TestTheTriggerListRendersCleanly:
+    def test_no_leading_space_inside_the_brackets(self, tmp_path):
+        """`[ spec-change]` — the accumulator starts empty and every branch
+        appends " $kind", so the first kind carried the separator. Cosmetic,
+        but it reached operators: spotted on a real commit (20261210T104317).
+
+        THE FIXTURE MATTERS, and the first version of this test was vacuous
+        because of it. A `.py` commit falls through to the `TRIGGERS="code-change"`
+        FALLBACK, which assigns rather than appends and so never carries the
+        separator. Reverting the fix left that case green. The bug needs a kind
+        that comes from an APPEND branch, so this commits a workflow file.
+        """
+        root, repo = _tenant(tmp_path, NO_OBSERVERS)
+        wf = repo / ".github" / "workflows"
+        wf.mkdir(parents=True)
+        (wf / "ci.yml").write_text("on: push\n", encoding="utf-8")
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig")}
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True, env=env)
+        subprocess.run(
+            ["git", "commit", "-qm", "ci: add a workflow"], cwd=repo, check=True, env=env
+        )
+
+        result = _run(root, repo)
+        assert "ci-change" in result.stderr, (
+            f"fixture did not produce an appended kind: {result.stderr!r}"
+        )
+        assert "[ " not in result.stderr, f"leading space in the kind list: {result.stderr!r}"
+
+    def test_the_fallback_kind_renders_cleanly_too(self, tmp_path):
+        """The other branch: assigned rather than appended."""
+        root, repo = _tenant(tmp_path, NO_OBSERVERS)
+        result = _run(root, repo)
+        assert "[code-change]" in result.stderr
+
+    def test_the_kind_list_also_renders_cleanly_in_the_MESSAGE(self, tmp_path):
+        root, repo = _tenant(tmp_path, WITH_OBSERVERS)
+        _run(root, repo)
+        text = _messages(root)[0].read_text(encoding="utf-8")
+        assert "- code-change" in text
+        assert "- \n" not in text, "an empty bullet means the accumulator leaked a blank field"
