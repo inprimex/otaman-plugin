@@ -200,41 +200,52 @@ repos:
 """
 
 
-class TestAMapShapedObserversBlockIsRefusedNotGuessedAt:
-    """Relayed from the pmeets tenant (20261008T090540), reproduced here
-    against this hook's own awk before fixing.
+class TestAMapShapedObserversBlockIsHonouredWithItsTriggerScoping:
+    """Relayed from the pmeets tenant (20261008T090540) and first fixed by
+    REFUSING the map, because the shape was documented as unratified and
+    honouring a key is not the same as inventing a contract.
 
-    THREE defects, only one of which was the reported symptom:
+    observers-schema-ratification ratified it (approved 20261209T224440), so
+    the refusal is no longer the right answer: design D1 makes the map and the
+    bare name two spellings of one shape, and D3 forbids a consumer from
+    honouring the narrower one silently. What the original three defects
+    demanded is still demanded, just from a parser that honours the shape:
 
-      1. the end-of-list test only fired at column 0, so a nested `triggers:`
-         block never ended the list and its items became recipients — two
-         observers produced FIVE names, three of them trigger values;
-      2. `to: role: cto-reviewer` is INVALID YAML (ScannerError: mapping
-         values are not allowed here) — an unparseable message in every
-         reader's triage, and the half a filename fix does not touch;
-      3. `cc: [code-change,...,role: security-observer,...]` PARSES, into four
-         bogus recipients one of which is a dict. Valid YAML, garbage
-         semantics — the quieter and worse half, since CC fan-out would have
-         written per-recipient copies addressed to `code-change`.
+      1. two observers must not produce FIVE names;
+      2. nothing may write `to: role: cto-reviewer`, which is invalid YAML;
+      3. a trigger value must never become a recipient — the `cc:` form of
+         that defect PARSED, which made it the quieter and worse half.
 
-    The fix REFUSES rather than adding map support: this hook's own comment
-    says the `observers:` shape is deliberately minimal and unratified, and
-    honouring a key is not the same as inventing a contract. A malformed
-    message in the bus is strictly worse than no message.
+    The parse moved to scripts/observers_resolve.py precisely because those
+    came from hand-rolled indent tracking in awk, which a nested shape breaks
+    again every time it grows.
     """
 
-    def test_it_sends_NOTHING(self, tmp_path):
+    def test_the_map_form_now_produces_a_message(self, tmp_path):
         root, repo = _tenant(tmp_path, MAP_SHAPED)
         result = _run(root, repo)
         assert result.returncode == 0, result.stderr
-        assert _messages(root) == [], "a map-shaped observers block still produced a bus message"
+        assert len(_messages(root)) == 1, (
+            "a ratified map-shaped observers block was not honoured: " + result.stderr
+        )
 
-    def test_it_says_why_and_what_to_do(self, tmp_path):
+    def test_it_yields_ONE_recipient_not_five(self, tmp_path):
+        """The incident shape, by count. The commit is a `.py` change, so
+        `code-change`: cto-reviewer subscribes to it, security-observer
+        subscribes to `security-change` which this commit is not."""
+        root, repo = _tenant(tmp_path, MAP_SHAPED)
+        _run(root, repo)
+        text = _messages(root)[0].read_text(encoding="utf-8")
+        assert "to: cto-reviewer" in text
+        assert "cc:" not in text, "security-observer does not subscribe to code-change"
+
+    def test_the_skipped_observer_is_NAMED_not_dropped(self, tmp_path):
+        """2.4 at the hook level: a declared observer that matched nothing is
+        a statement on stderr, never a silence."""
         root, repo = _tenant(tmp_path, MAP_SHAPED)
         result = _run(root, repo)
-        assert "non-flat entry" in result.stderr
-        assert "flat list of agent names" in result.stderr
-        assert "ratify" in result.stderr, "it should name the alternative, not just refuse"
+        assert "security-observer" in result.stderr
+        assert "no declared trigger matched" in result.stderr
 
     def test_no_unparseable_frontmatter_can_be_written(self, tmp_path):
         """Defect 2 directly: nothing in the bus may carry `to: role: x`."""
@@ -244,16 +255,22 @@ class TestAMapShapedObserversBlockIsRefusedNotGuessedAt:
             assert "to: role:" not in m.read_text(encoding="utf-8")
 
     def test_trigger_names_never_become_recipients(self, tmp_path):
-        """Defect 1 and 3: `code-change` is a trigger, not an agent."""
+        """Defect 1 and 3: `code-change` is a trigger, not an agent. Asserted
+        on the filename AND the frontmatter, since the `cc:` half of this
+        defect produced valid YAML with garbage semantics."""
         root, repo = _tenant(tmp_path, MAP_SHAPED)
         _run(root, repo)
         names = " ".join(m.name for m in _messages(root))
         for trigger in ("code-change", "ci-change", "security-change"):
             assert trigger not in names
+        for m in _messages(root):
+            head = m.read_text(encoding="utf-8").split("---")[1]
+            for trigger in ("code-change", "ci-change", "security-change"):
+                assert trigger not in head, f"{trigger} reached the frontmatter"
 
     def test_a_FLAT_block_still_works(self, tmp_path):
-        """The regression that matters: fixing the map case must not break the
-        shape the hook actually supports."""
+        """The regression that matters in the other direction: honouring the
+        map must not break the shape tenants already wrote."""
         root, repo = _tenant(tmp_path, WITH_OBSERVERS)
         _run(root, repo)
         msgs = _messages(root)
@@ -262,25 +279,93 @@ class TestAMapShapedObserversBlockIsRefusedNotGuessedAt:
         assert "to: security-agent" in text
         assert "cc: [arch-agent]" in text
 
-    def test_the_awk_reads_only_TOP_LEVEL_items(self, tmp_path):
-        """Narrower than the refusal: even before the `:` check, the parser
-        must stop pulling nested list items. Asserted by count, since a
-        future map-support change would keep the parser and drop the refusal.
-        """
-        import re
-        import subprocess as sp
-
-        hook = (REPO / "scripts" / "post-commit-hook.sh").read_text(encoding="utf-8")
-        awk = re.search(r"OBSERVERS=\"\$\(awk '(.*?)' \"\$PLATFORM_YAML\"", hook, re.S)
-        assert awk, "could not locate the observers parser"
-        pf = tmp_path / "platform.yaml"
-        pf.write_text(MAP_SHAPED, encoding="utf-8")
-        out = (
-            sp.run(["awk", awk.group(1), str(pf)], capture_output=True, text=True)
-            .stdout.strip()
-            .splitlines()
+    def test_a_bare_name_is_notified_for_a_kind_a_scoped_observer_misses(self, tmp_path):
+        """D1/D2 end to end through the real hook: the sugar means ALL kinds,
+        so the flat observer gets a commit the scoped one is skipped for."""
+        root, repo = _tenant(
+            tmp_path,
+            "observers:\n"
+            "  - everything-agent\n"
+            "  - role: ci-only\n"
+            "    triggers:\n"
+            "      - ci-change\n",
         )
-        assert len(out) == 2, f"parser emitted {len(out)} items from 2 observers: {out}"
+        result = _run(root, repo)
+        text = _messages(root)[0].read_text(encoding="utf-8")
+        assert "to: everything-agent" in text
+        assert "ci-only" not in text
+        assert "ci-only" in result.stderr, "the skipped observer should still be named"
+
+    def test_the_hook_does_not_reimplement_the_SHAPE(self, tmp_path):
+        """D3's real requirement, and what the old awk test was reaching for:
+        one implementation of what an observers item means. A second parser in
+        the hook is how the two contracts drifted in the first place."""
+        code = "\n".join(
+            ln
+            for ln in HOOK.read_text(encoding="utf-8").splitlines()
+            if not ln.lstrip().startswith("#")
+        )
+        assert "observers_resolve.py" in code, "the hook must delegate the parse"
+        assert "awk" not in code, "a second observers parser is back in the hook"
+        assert "role:" not in code, "the hook is reading the shape again instead of delegating"
+
+
+class TestTheResolverExitCodeContractIsHONOURED:
+    """The hook branches on the resolver's exit code, so those codes are an
+    interface between two files and need asserting from this side.
+
+    ADDED AFTER A SABOTAGE PASS, with its result stated honestly: removing
+    `1` from the hook's refusal branch, and even moving it into the success
+    branch, keeps every test green. That is not a hole in these tests — a
+    refusal yields no recipients, and the empty-recipient guard below the case
+    statement refuses to write a message with no `to:`. The two layers mean no
+    miswiring of this one branch can put a message in the bus.
+
+    What WAS missing is a test from this side that a refused declaration sends
+    nothing and explains itself to the committer at all. The resolver's own
+    tests cover the refusal; nothing covered the hook honouring it.
+    """
+
+    MALFORMED = """\
+project: acme
+observers:
+  - 42
+repos:
+  - name: acme-widget
+    path: ../acme-widget
+    owner: widget-agent
+"""
+
+    def test_a_malformed_declaration_writes_NO_message(self, tmp_path):
+        root, repo = _tenant(tmp_path, self.MALFORMED)
+        result = _run(root, repo)
+        assert result.returncode == 0, result.stderr
+        assert _messages(root) == [], "a refused declaration still produced a bus message"
+
+    def test_the_refusal_reaches_the_person_who_COMMITTED(self, tmp_path):
+        """git shows hook stderr, so this is the one place the config author
+        finds out. The resolver writes it; the hook must not swallow it."""
+        root, repo = _tenant(tmp_path, self.MALFORMED)
+        result = _run(root, repo)
+        assert "malformed" in result.stderr
+        assert "observers[0]" in result.stderr, "the refusal should name the bad item"
+        assert "no review-request sent" in result.stderr.lower()
+
+    def test_the_refusal_names_BOTH_accepted_spellings(self, tmp_path):
+        """A refusal that does not show the valid forms makes the author guess
+        — and guessing between two shapes is how this drift started."""
+        root, repo = _tenant(tmp_path, self.MALFORMED)
+        result = _run(root, repo)
+        assert "- cto-reviewer" in result.stderr
+        assert "role: cto-reviewer" in result.stderr
+
+    def test_an_explicitly_empty_triggers_list_is_refused_through_the_hook(self, tmp_path):
+        """D2's consequence, end to end: `triggers: []` is a config mistake,
+        not a silent subscription to nothing."""
+        root, repo = _tenant(tmp_path, "observers:\n  - role: w\n    triggers: []\n")
+        result = _run(root, repo)
+        assert _messages(root) == []
+        assert "empty" in result.stderr.lower()
 
 
 class TestTheDefenceInDepthIsActuallyREACHABLE:
