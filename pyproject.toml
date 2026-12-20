@@ -29,7 +29,7 @@ test = ["pytest>=7"]
 # day was against a different version than the gate. Lucky direction, same
 # defect class as any two-site constant.
 [dependency-groups]
-dev = ["ruff==0.16.9"]
+dev = ["ruff==0.17.7"]
 
 [build-system]
 requires = ["hatchling"]
