@@ -200,6 +200,28 @@ def check_plugin_dir_consistency(otaman_root: Path) -> list[DoctorWarning]:
     return warnings
 
 
+def declared_plugin_tree(otaman_root: Path) -> Path | None:
+    """The plugin TREE this program declares, or ``None`` if it declares none.
+
+    `runner.agent_bootstrap.plugin_dir` in platform.yaml. Session hooks ship by
+    this tree, not by the wheel, so a check that only knows the installed
+    package cannot see them — which is what made the hook-liveness check report
+    a live hook as inert on every wheel install.
+
+    One reader, here, because `runtime_freshness` reads the same key and two
+    readers of one config path is the shape that produced the dispatch-slug and
+    observers-vocabulary defects this month.
+    """
+    boot = (_load_yaml(otaman_root / "platform.yaml").get("runner") or {}).get(
+        "agent_bootstrap"
+    ) or {}
+    declared = boot.get("plugin_dir")
+    if not declared:
+        return None
+    tree = Path(str(declared)).expanduser()
+    return tree if tree.is_dir() else None
+
+
 def check_installed_hooks_are_live(otaman_root: Path) -> list[DoctorWarning]:
     """NSS-1: an installed git hook that cannot RUN renders as a failure.
 
@@ -215,6 +237,7 @@ def check_installed_hooks_are_live(otaman_root: Path) -> list[DoctorWarning]:
     """
     from otaman_plugin.hook_liveness import (
         LIVENESS_CHECKED_HOOKS,
+        TREE_RESIDENT_HOOKS,
         locate_hook,
         probe_hook_liveness,
     )
@@ -231,8 +254,25 @@ def check_installed_hooks_are_live(otaman_root: Path) -> list[DoctorWarning]:
             )
         ]
 
+    tree_dir = declared_plugin_tree(otaman_root)
     for hook_name in LIVENESS_CHECKED_HOOKS:
-        verdict = probe_hook_liveness(locate_hook(scripts_dir, hook_name))
+        hook_path = locate_hook(scripts_dir, hook_name, tree_dir=tree_dir)
+        if hook_path is None:
+            # A tree-resident hook with no declared tree to look in. "Did not
+            # check" — never inert, which is the false alarm this fixes.
+            out.append(
+                DoctorWarning(
+                    severity="info",
+                    code="NSS1_HOOK_LIVENESS_NOT_CHECKED",
+                    message=(
+                        f"{hook_name} ships by the plugin tree, and this program declares "
+                        "no runner.agent_bootstrap.plugin_dir — its liveness was not checked"
+                    ),
+                    hint="This is 'did not check', not 'checked clean'.",
+                )
+            )
+            continue
+        verdict = probe_hook_liveness(hook_path)
         if verdict.ok:
             continue
         out.append(
@@ -241,8 +281,13 @@ def check_installed_hooks_are_live(otaman_root: Path) -> list[DoctorWarning]:
                 code=("NSS1_HOOK_INERT" if verdict.performed else "NSS1_HOOK_LIVENESS_NOT_CHECKED"),
                 message=verdict.reason,
                 hint=(
-                    "Reinstall the plugin so scripts/_resolve.sh ships alongside the hooks "
-                    "(pyproject force-include), then re-run `otaman init`."
+                    (
+                        "Reinstall the plugin tree (plugin-tree.tar.gz) so "
+                        f"hooks/{hook_name} ships with scripts/_resolve.sh beside it."
+                        if hook_name in TREE_RESIDENT_HOOKS
+                        else "Reinstall the plugin so scripts/_resolve.sh ships alongside "
+                        "the hooks (pyproject force-include), then re-run `otaman init`."
+                    )
                     if verdict.performed
                     else "This is 'did not check', not 'checked clean'."
                 ),
