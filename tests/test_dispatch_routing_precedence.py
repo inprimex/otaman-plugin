@@ -482,3 +482,161 @@ class TestThreeOneTheSeamWithDispatchIdempotency:
             "dispatch-idempotency's scenarios do not pass alongside this change:\n"
             + out.stdout[-2000:]
         )
+
+
+class TestTheZeroDispatchCauseReadsTheFileNotTheConsultMutation:
+    """spec-agent's E2E, 20261223T130318 — the D7 class recurring inside the
+    branch written to end it.
+
+    One run printed BOTH, for the same change:
+
+        0 dispatched to 3 agent(s); ... 2 already live, skipped
+          unresolved assignment already out, not re-dispatched: 5.1 ...
+          unresolved assignment already out, not re-dispatched: 5.2 ...
+        0 dispatched: all 19 task(s) are already complete
+
+    while tasks.md had 17 `[x]` and 2 `[ ]`. The same run named 5.1 and 5.2 as
+    live and unresolved, then said all nineteen were complete.
+
+    CAUSE: `_consult_filed` sets `task["done"] = True` on everything it
+    suppresses, so `t["done"]` means "ticked in the file" before that call and
+    "ticked OR suppressed" after it. The cause branch computed `pending` after,
+    and read the mutation as the file's tick state.
+
+    spec-agent filed the observation WITHOUT claiming a cause, noting the guard
+    looked correct. It was correct — the input had changed under it, which is
+    the hardest version of this to see and the reason they were right not to
+    guess. The first D7 fix made the SENTENCE honest and left the VALUE it was
+    computed from ambiguous.
+    """
+
+    MD = (
+        "## 1. Plugin\n"
+        + "".join(f"- [x] {i}.1 done @otaman-plugin\n" for i in range(1, 18))
+        + "- [ ] 5.1 live and unresolved @otaman-plugin\n"
+        + "- [ ] 5.2 also live and unresolved @otaman-plugin\n"
+    )
+
+    @staticmethod
+    def _after_consult(md: str) -> tuple[list, list]:
+        """Parse, then apply the mutation `_consult_filed` makes for an
+        already-live task — the state the cause branch actually sees."""
+        tasks = parse(md)
+        already_live = []
+        for t in tasks:
+            if not t["done"]:
+                t["done"] = True
+                t["already_live"] = True
+                already_live.append(t["text"])
+        return tasks, already_live
+
+    def test_the_file_state_and_the_post_consult_state_DIFFER(self):
+        """The precondition. If these agreed, nothing downstream could lie."""
+        tasks = parse(self.MD)
+        in_file = [t for t in tasks if not t["done"]]
+        after, live = self._after_consult(self.MD)
+        assert len(in_file) == 2, "fixture must have 2 unticked tasks"
+        assert len(live) == 2
+        assert [t for t in after if not t["done"]] == [], (
+            "the consult must mark them done — that is what makes the old read wrong"
+        )
+
+    @staticmethod
+    def _run_with_live_assignment(md: str, tmp_path, task_ids: tuple[str, ...]):
+        """The real script, with a LIVE UNACKED assignment on the fixture bus.
+
+        Without one the consult suppresses nothing, nothing is mutated, and the
+        old and fixed code agree — which is exactly what my first version of
+        this test did. Sabotage caught it: reverting the fix left the
+        behavioural assertion green and only the source check failed. Testing
+        the shape without the input that triggers it is not testing it.
+        """
+        import os
+
+        from otaman_plugin.map_tasks import dispatch_slug
+
+        change = "snake-playable-round"
+        project = tmp_path / "my-project"
+        active = project / ".agents" / "bus" / "active"
+        (active / "acks").mkdir(parents=True)
+        (project / "platform.yaml").write_text(
+            "project: test\nversion: '1.0'\n"
+            "repos:\n"
+            "  - name: otaman-plugin\n    path: ../otaman-plugin\n    owner: plugin-agent\n",
+            encoding="utf-8",
+        )
+        change_dir = project / "openspec" / "changes" / change
+        change_dir.mkdir(parents=True)
+        (change_dir / "tasks.md").write_text(md, encoding="utf-8")
+
+        stem = f"20261223T100000-otaman-to-plugin-agent-tasks-{dispatch_slug(change)}"
+        (active / f"{stem}.md").write_text(
+            "---\n"
+            "from: otaman\nto: plugin-agent\ntype: task-assignment\nstatus: pending\n"
+            "---\n\n"
+            f'## Subject: Tasks assigned from "{change}"\n\n'
+            f'The following tasks from the feature "{change}" are assigned to you:\n\n'
+            + "".join(f"- [ ] {tid} live and unresolved (otaman-plugin)\n" for tid in task_ids),
+            encoding="utf-8",
+        )
+
+        env = {k: v for k, v in os.environ.items() if k not in ("OTAMAN_ROOT", "MAESTRO_ROOT")}
+        env["PYTHONPATH"] = os.pathsep.join(
+            [
+                str(REPO / "src"),
+                str(REPO.parent / "otaman-core" / "src"),
+                str(REPO.parent / "otaman-cli" / "src"),
+                env.get("PYTHONPATH", ""),
+            ]
+        ).rstrip(os.pathsep)
+        proc = subprocess.run(
+            [sys.executable, str(REPO / "scripts" / "map-tasks.py"), str(change_dir / "tasks.md")],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=env,
+        )
+        report = {}
+        if proc.stdout.strip():
+            try:
+                report = json.loads(proc.stdout)
+            except json.JSONDecodeError:
+                pass
+        return proc.returncode, proc.stderr, report
+
+    def test_the_cause_is_SKIPPED_not_all_complete(self, tmp_path):
+        """The reported run, reproduced: 17 ticked, 2 unticked AND live."""
+        rc, err, report = self._run_with_live_assignment(self.MD, tmp_path, ("5.1", "5.2"))
+        assert "already live" in err, (
+            f"fixture did not reproduce a live suppression, so it tests nothing: {err!r}"
+        )
+        assert "already complete" not in err, (
+            f"the file has 2 unticked tasks and the run claimed all complete: {err!r}"
+        )
+        assert report.get("outcome") != "all-complete", report
+
+    def test_a_GENUINELY_all_ticked_change_still_says_all_complete(self, tmp_path):
+        """The control. Fixing the false positive must not silence the true
+        one — this is the case the branch exists for."""
+        md = "## 1. Plugin\n" + "".join(f"- [x] {i}.1 done @otaman-plugin\n" for i in range(1, 4))
+        rc, err, report = TestTwoFiveTheSummaryNamesItsChangeAndItsRealCause._run(md, tmp_path)
+        assert "already complete" in err, f"the true all-complete case went silent: {err!r}"
+        assert report.get("outcome") == "all-complete"
+
+    def test_the_cause_branch_does_not_read_done_after_the_consult(self):
+        """Asserted on the source, because the behavioural test above can only
+        see the shapes I thought to write. The ambiguity is that `done` means
+        two things either side of one call; the guard is that the cause branch
+        uses the snapshot."""
+        src = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / "src"
+            / "otaman_plugin"
+            / "map_tasks.py"
+        ).read_text(encoding="utf-8")
+        tail = src[src.index("if not created:") :]
+        code = "\n".join(ln for ln in tail.splitlines() if not ln.lstrip().startswith("#"))
+        assert "pending = pending_in_file" in code
+        assert 'for t in tasks if not t["done"]' not in code, (
+            "the cause branch is reading post-consult state again"
+        )
