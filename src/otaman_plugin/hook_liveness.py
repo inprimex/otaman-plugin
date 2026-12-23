@@ -29,15 +29,34 @@ from pathlib import Path
 REQUIRED_FUNCTION = "find_maestro_root"
 
 #: Hooks that source `_resolve.sh` and are therefore subject to this check.
-#: Names are resolved against `scripts/` first, then `hooks/` — see
-#: `_resolve_sh_for`. task-complete-reconciler 2.1 added the first
-#: `hooks/`-resident entry.
 LIVENESS_CHECKED_HOOKS = (
     "post-commit-hook.sh",
     "spec-change-hook.sh",
     "check-branch.sh",
     "session-start-specs-drain.sh",
 )
+
+#: Hooks that ship by the PLUGIN TREE rather than by the wheel, and therefore
+#: cannot be found relative to an installed package's `scripts/`.
+#:
+#: THE DISTINCTION IS THE BUG THIS FIXES. The three git hooks are
+#: force-included into the wheel (pyproject `[tool.hatch.build.targets.wheel.
+#: force-include]`); session hooks live in `hooks/` and reach a tenant through
+#: `plugin-tree.tar.gz`, which is a different artifact at a different path.
+#: `locate_hook` searched only `scripts/` and its `../hooks/` sibling — correct
+#: in a dev checkout, where that sibling exists, and wrong on every WHEEL
+#: install, where it does not.
+#:
+#: Measured on this tenant 2026-12-23: the hook was present and live at
+#: ~/.otaman/otaman-plugin-tree/hooks/session-start-specs-drain.sh while doctor
+#: reported NSS1_HOOK_INERT at severity error, with a remedy about
+#: force-including `_resolve.sh` that could never fix it because the premise was
+#: wrong. Found by spec-agent's clean-CE E2E (20261223T110506), where it sent
+#: them looking for a packaging defect that did not exist.
+#:
+#: A false alarm erodes this check faster than a miss would — the same argument
+#: `_resolve_sh_for`'s docstring already makes one function down.
+TREE_RESIDENT_HOOKS = frozenset({"session-start-specs-drain.sh"})
 
 
 @dataclass(frozen=True)
@@ -61,21 +80,43 @@ class Liveness:
         return "live" if self.ok else "inert"
 
 
-def locate_hook(scripts_dir: Path, hook_name: str) -> Path:
-    """Where a checked hook lives: `scripts/` for the git hooks, `hooks/` for
-    the session hooks.
+def hook_search_paths(
+    scripts_dir: Path, hook_name: str, *, tree_dir: Path | None = None
+) -> list[Path]:
+    """Every location *hook_name* could legitimately be installed at.
 
-    Returns the `scripts/` path when neither exists, so a genuinely missing
-    hook still reports as missing against a sensible location rather than
-    vanishing from the check.
+    Ordered by how a real install resolves: the package's own `scripts/`, the
+    dev checkout's `hooks/` sibling, then the declared plugin TREE's `hooks/`.
     """
-    candidate = scripts_dir / hook_name
-    if candidate.is_file():
-        return candidate
-    sibling = scripts_dir.parent / "hooks" / hook_name
-    if sibling.is_file():
-        return sibling
-    return candidate
+    paths = [scripts_dir / hook_name, scripts_dir.parent / "hooks" / hook_name]
+    if tree_dir is not None:
+        paths.append(tree_dir / "hooks" / hook_name)
+    return paths
+
+
+def locate_hook(scripts_dir: Path, hook_name: str, *, tree_dir: Path | None = None) -> Path | None:
+    """Where a checked hook lives, or ``None`` when nowhere was searchable.
+
+    `scripts/` for the git hooks, `hooks/` for the session hooks — and for a
+    :data:`TREE_RESIDENT_HOOKS` entry that is the plugin TREE's `hooks/`, which
+    is a different artifact from the wheel and must be supplied by the caller
+    (`tree_dir`).
+
+    Returns the `scripts/` path when a WHEEL-shipped hook is missing, so a
+    genuinely absent git hook still reports against a sensible location rather
+    than vanishing from the check.
+
+    Returns ``None`` when a tree-resident hook is not found AND no tree was
+    available to look in. That is "did not check", not "inert" — reporting a
+    definite negative about a place we could not see is the no-silent-success
+    failure in its own checker.
+    """
+    for candidate in hook_search_paths(scripts_dir, hook_name, tree_dir=tree_dir):
+        if candidate.is_file():
+            return candidate
+    if hook_name in TREE_RESIDENT_HOOKS and tree_dir is None:
+        return None
+    return scripts_dir / hook_name
 
 
 def _resolve_sh_for(hook_path: Path) -> Path | None:
