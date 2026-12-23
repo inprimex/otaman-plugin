@@ -1064,10 +1064,14 @@ def main() -> int:
     specs_repo = Path(_specs_path).name or None
     tasks = map_tasks_to_owners(tasks, ownership, specs_repo=specs_repo)
 
-    # Consult the bus BEFORE assigning: a task whose completion is already
-    # filed is done for dispatch purposes, even though tasks.md has not been
-    # swept yet. Never silent — the skipped ones are counted and named below,
-    # and a consult that could not run at all reports itself as a problem.
+    # The FILE's tick state, captured before the consult mutates it.
+    #
+    # `_consult_filed` sets `task["done"] = True` for anything it suppresses
+    # (map_tasks.py:629 and :639) — deliberately, so the dispatch loop skips
+    # it. But that makes `t["done"]` mean two different things either side of
+    # this call: "ticked in tasks.md" before, "ticked OR suppressed" after. Any
+    # later reader of `done` that means the former gets the latter.
+    pending_in_file = [t for t in tasks if not t["done"]]
     filed_complete, already_live, retracted, consult_problems = _consult_filed(
         tasks, tasks_path, project_root, feature_name, config
     )
@@ -1198,7 +1202,23 @@ def main() -> int:
         #
         # These are DIFFERENT EVENTS with different fixes and must not share a
         # sentence: nothing left to do, versus work nobody owns.
-        pending = [t for t in tasks if not t["done"]]
+        # READ THE FILE, NOT THE MUTATION. This line said
+        # `[t for t in tasks if not t["done"]]`, which runs AFTER the consult
+        # has set done=True on everything it suppressed — so a change whose
+        # only unticked tasks were already live reported "all N task(s) are
+        # already complete" while the same run, two lines earlier, named those
+        # exact tasks as live and unresolved.
+        #
+        # Reproduced from spec-agent's E2E (20261223T130318): 17 ticked, 2
+        # unticked-and-already-live, and the run printed both
+        # "2 already live, skipped" and "all 19 task(s) are already complete".
+        # They filed the observation WITHOUT claiming a cause, noting the guard
+        # looked correct — it was; the input had changed under it.
+        #
+        # This is the D7 class recurring in the branch written to end it, which
+        # is the part worth keeping in mind: the first fix made the SENTENCE
+        # honest and left the VALUE it was computed from ambiguous.
+        pending = pending_in_file
         skipped = len(filed_complete) + len(already_live)
         if not pending:
             cause = f"all {len(tasks)} task(s) are already complete"
