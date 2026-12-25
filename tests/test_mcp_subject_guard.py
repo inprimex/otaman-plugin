@@ -17,11 +17,13 @@ at once and none of them reports: the newlines flatten into the stem, the
 `## Subject:` line keeps only its first line under `spec_gate._SUBJECT_RE`, and
 every later line silently becomes body text.
 
-WHY THE THRESHOLDS ARE NOT RE-DERIVED HERE. 400 is cli's number, calibrated
-against all 10,776 subjects on this bus (longest 291, p99 190, median 78). A
-second number in a second repo is the two-writers-of-one-rule shape this repo
-keeps finding; if it ever needs changing, it changes in one place and this
-suite pins the agreement.
+ONE HOME, as of core a43e3d0. #155 mirrored cli #349's three checks into this
+repo, which made the rule exist twice — the two-writers shape I had argued
+against while adding a second writer. core now owns `subject_refusal`, cli
+deleted its copy (#361), and this suite now drives CORE's predicate through MY
+transport. That is the only thing left worth testing here: not whether the rule
+is right (core's suite owns that) but whether `otaman_send` CONSULTS it before
+writing.
 """
 
 from __future__ import annotations
@@ -30,12 +32,9 @@ from pathlib import Path
 
 import pytest
 import yaml
+from otaman_core.validate_message import SUBJECT_MAX_LEN, subject_refusal
 
-from otaman_plugin.servers.bus_server import (
-    _SUBJECT_MAX_LEN,
-    _subject_refusal,
-    otaman_send,
-)
+from otaman_plugin.servers.bus_server import otaman_send
 
 #: spec-agent's real incident, verbatim from 20261225T142932.
 GARBLED = (
@@ -81,10 +80,16 @@ class TestTheRealIncidentIsRefusedAndNOTHINGIsWritten:
         otaman_send.fn(cwd=str(workspace["repo"]), to="human", subject=GARBLED, body="real body")
         assert sent_files(workspace) == []
 
-    def test_the_error_explains_the_newline_not_just_that_it_failed(self, workspace):
+    def test_the_error_names_the_reason_not_just_that_it_failed(self, workspace):
+        """Asserts the REASON reaches the caller, not core's prose. An earlier
+        version also required the word "body" — my own copy's wording — and it
+        failed the moment core became the owner, because core names the cause
+        instead (bash splices a backticked command into a double-quoted
+        --subject). Pinning another repo's sentences is how a consumer's suite
+        starts dictating the owner's copy."""
         result = otaman_send.fn(cwd=str(workspace["repo"]), to="human", subject=GARBLED, body="b")
         assert "newline" in result["error"]
-        assert "body" in result["error"], "must say where the detail belongs"
+        assert len(result["error"]) > 40, "a bare 'invalid subject' is not a reason"
 
     def test_a_good_subject_still_sends(self, workspace):
         """The control must not cost the common case."""
@@ -140,14 +145,14 @@ class TestTheOverCorrectionCliSabotageTested:
         assert "error" not in result, f"{subject!r} was refused: {result}"
 
 
-class TestTheThresholdAgreesWithCLI:
-    def test_the_limit_is_clis_number(self):
-        assert _SUBJECT_MAX_LEN == 400
+class TestTheThresholdComesFromCore:
+    def test_the_limit_is_cores_number(self):
+        assert SUBJECT_MAX_LEN == 400
 
     def test_the_limit_stays_above_the_longest_real_subject(self):
         """Mirrors cli #349's own assertion. If someone tightens this to 'look
         safer', the number that starts refusing real traffic is 291."""
-        assert _SUBJECT_MAX_LEN > 291
+        assert SUBJECT_MAX_LEN > 291
 
     def test_a_clean_subject_has_no_refusal(self):
-        assert _subject_refusal("an ordinary subject") is None
+        assert subject_refusal("an ordinary subject") is None
