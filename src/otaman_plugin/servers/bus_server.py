@@ -1072,6 +1072,39 @@ def _resolve_send_target(
     return target_root, target_uri.agent, uri_lines, str(target_uri)
 
 
+#: Mirrors the three checks cli #349 put in `otaman send`, so both transports
+#: refuse the same input with the same reason rather than one silently
+#: accepting what the other rejects (the principle already stated for
+#: _BLOCKED_PARSER_REMEDY above).
+_SUBJECT_MAX_LEN = 400
+_USAGE_BANNER_RE = re.compile(r"usage:\s*otaman\b", re.IGNORECASE)
+
+
+def _subject_refusal(subject: str) -> str | None:
+    """Why this subject must not be written, or ``None`` if it is fine."""
+    if "\n" in subject or "\r" in subject:
+        return (
+            "Subject contains a newline, so it is command output rather than a "
+            "subject. A bus subject is one line by construction: the newlines "
+            "would be flattened into the message stem and every line after the "
+            "first would silently become body text. Pass a single-line subject "
+            "and put the detail in the body."
+        )
+    if len(subject) > _SUBJECT_MAX_LEN:
+        return (
+            f"Subject is {len(subject)} characters, over the {_SUBJECT_MAX_LEN} "
+            "limit (the longest of 10,776 real subjects on this bus is 291). A "
+            "subject this long is usually captured output; put it in the body."
+        )
+    if _USAGE_BANNER_RE.search(subject):
+        return (
+            "Subject contains a `Usage: otaman` banner, so a command printed "
+            "its usage into it instead of running. Check the command's "
+            "arguments, then resend with a real subject."
+        )
+    return None
+
+
 @mcp.tool
 def otaman_send(
     cwd: str,
@@ -1111,6 +1144,35 @@ def otaman_send(
     root = _find_project_root(cwd)
     if not root:
         return {"error": "No otaman project found"}
+
+    # SECOND TRANSPORT for cli #349's subject guard. cli-agent shipped three
+    # checks in `otaman send` and explicitly left this path to me
+    # (20261225T150702): "that transport does not go through a shell, so the
+    # backtick class cannot arise there — but a caller could still pass a
+    # multi-line subject programmatically, and I have not looked at whether
+    # yours would accept it."
+    #
+    # It would, and the result is byte-identical to the incident. Measured
+    # against the real helpers before writing this:
+    #
+    #   slugify("two change-name required\nUsage: otaman complete <change>\n...",
+    #           max_len=40)        -> 'two-change-name-required-usage-otaman-co'
+    #
+    # which is spec-agent's garbled stem exactly (20261225T142906/142932). The
+    # newlines are flattened into the slug, `## Subject: {subject}` keeps only
+    # its first line under spec_gate._SUBJECT_RE, and every later line silently
+    # becomes BODY text. So the record is wrong in three ways at once and
+    # nothing reports it.
+    #
+    # Thresholds are cli's, deliberately NOT re-derived: they calibrated 400
+    # against all 10,776 subjects on this bus (longest 291, p99 190, median
+    # 78), and a second number here would be the two-writers-of-one-rule shape
+    # this repo keeps finding. A subject that merely MENTIONS a command in
+    # backticks stays allowed — refusing that is the over-correction cli
+    # sabotage-tested, and prose like "Disk usage: ..." must keep working.
+    subject_problem = _subject_refusal(subject)
+    if subject_problem:
+        return {"error": subject_problem}
 
     # F012 (security GAP finding, 2026-07-08): privileged types assert a
     # human made a decision (spec-change-approved/-rejected, human-decision,
