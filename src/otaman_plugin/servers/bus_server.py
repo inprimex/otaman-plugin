@@ -22,6 +22,18 @@ from otaman_core import frontmatter as _core_frontmatter
 from otaman_core.bus_stem import build_filename as _build_filename
 from otaman_core.bus_stem import slugify as _slugify
 
+#: SINGLE HOME, as of core a43e3d0. This started as three checks mirrored from
+#: cli #349 into #155, which made the rule exist twice in two repos — the
+#: two-writers shape I had argued against while adding a second writer. core
+#: now owns it (`validate_message.subject_refusal`), cli deleted its copy in
+#: #361, and this deletes mine. One rule, three consumers.
+#:
+#: Imported hard rather than guarded: `one-liner.sh` ships the wheels tarball
+#: and plugin-tree.tar.gz from ONE BUNDLE_ROOT, so an installed tenant cannot
+#: have this file without the matching core wheel — the same reasoning that
+#: forbade an inline vocabulary fallback in observers_resolve.py (osr 4.1).
+from otaman_core.validate_message import subject_refusal as _subject_refusal
+
 mcp = FastMCP(
     name="otaman-bus",
     instructions=(
@@ -1070,39 +1082,6 @@ def _resolve_send_target(
     except (TargetResolutionError, BoundaryError) as exc:
         return {"error": f"Cross-program send refused: {exc}"}
     return target_root, target_uri.agent, uri_lines, str(target_uri)
-
-
-#: Mirrors the three checks cli #349 put in `otaman send`, so both transports
-#: refuse the same input with the same reason rather than one silently
-#: accepting what the other rejects (the principle already stated for
-#: _BLOCKED_PARSER_REMEDY above).
-_SUBJECT_MAX_LEN = 400
-_USAGE_BANNER_RE = re.compile(r"usage:\s*otaman\b", re.IGNORECASE)
-
-
-def _subject_refusal(subject: str) -> str | None:
-    """Why this subject must not be written, or ``None`` if it is fine."""
-    if "\n" in subject or "\r" in subject:
-        return (
-            "Subject contains a newline, so it is command output rather than a "
-            "subject. A bus subject is one line by construction: the newlines "
-            "would be flattened into the message stem and every line after the "
-            "first would silently become body text. Pass a single-line subject "
-            "and put the detail in the body."
-        )
-    if len(subject) > _SUBJECT_MAX_LEN:
-        return (
-            f"Subject is {len(subject)} characters, over the {_SUBJECT_MAX_LEN} "
-            "limit (the longest of 10,776 real subjects on this bus is 291). A "
-            "subject this long is usually captured output; put it in the body."
-        )
-    if _USAGE_BANNER_RE.search(subject):
-        return (
-            "Subject contains a `Usage: otaman` banner, so a command printed "
-            "its usage into it instead of running. Check the command's "
-            "arguments, then resend with a real subject."
-        )
-    return None
 
 
 @mcp.tool
