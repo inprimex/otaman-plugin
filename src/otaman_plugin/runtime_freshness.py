@@ -754,22 +754,33 @@ QUIET_ESCALATED_S = 6 * 3600
 
 
 def _as_aware(stamp: datetime | None) -> datetime | None:
-    """UTC-normalise a bus timestamp.
+    """UTC-normalise a bus timestamp — defence in depth, not a live condition.
 
-    CORE'S PARSER DOES NOT GUARANTEE AWARENESS, which is the correction to the
-    root cause reported for #158. `otaman_core.frontmatter.parse_bus_timestamp`
-    returns what it parsed: `2026-07-09T14:48:59+0000` comes back aware,
-    `2026-10-02T21:52:23` and `2026-12-25T08:25:07.4195` come back NAIVE, and
-    `validate_message_content` accepts all three — so naive timestamps are
-    legal on the bus and a consumer must handle them.
+    CORRECTED 2026-12-26 (cli-agent 20261226T205240). The commit that added this
+    claimed "21 of 6701 active messages parse naive today". **That was false and
+    it was my own artifact.** Re-measured over full files with quotes stripped:
 
-    21 of 6701 active messages parse naive today, one of them written by this
-    agent yesterday. Mixing them with an aware `now()` is the TypeError, and
-    `Path.glob` being unsorted is why it was intermittent rather than constant:
-    the comparison only blows up once a naive and an aware stamp meet.
+        active 6717, archive 3860, quarantine 59   ->   tz-less values: 0
+        10,646 parsed timestamps on this bus       ->   tz-less values: 0
 
-    UTC is the right assumption, not a guess: every bus stem is a UTC instant
-    by construction and every producer writes `datetime.now(UTC)`.
+    The two I cited were truncated AWARE values, cut by the `[:400]` head read
+    removed in the same commit:
+
+        cited  2026-10-02T21:52:23        actual  2026-10-02T21:52:23.578475+00:00
+        cited  2026-12-25T08:25:07.4195   actual  2026-12-25T08:25:07.419578+00:00
+
+    So the TypeError was real and cli-agent reproduced it, but its cause was the
+    truncation alone — a clipped value parsed to a naive datetime that then met
+    an aware one, with `Path.glob` unsorted deciding when. Fixing the slice fixed
+    the crash; this function is the belt to that brace.
+
+    IT STILL EARNS ITS PLACE. `otaman_core.frontmatter.parse_bus_timestamp`
+    returns what it parsed, and `validate_message_content` accepts a tz-less
+    `timestamp:` — so a producer could introduce one tomorrow and nothing would
+    refuse it. UTC is the right assumption when that happens, not a guess: every
+    bus stem is a UTC instant by construction and every producer writes
+    `datetime.now(UTC)`. What this docstring must not do is assert a measured
+    population that does not exist.
     """
     if stamp is None:
         return None

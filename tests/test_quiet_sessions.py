@@ -252,20 +252,25 @@ class TestTheSignalChoiceIsHonest:
 
 class TestTheNaiveTimestampCrash:
     """#158 shipped a TypeError. cli-agent hit it on the live bus within three
-    hours (20261226T165250) and core-agent explained the intermittency
+    hours (20261226T165250); core-agent explained the intermittency
     (20261226T173406): `Path.glob` is unsorted, so the comparison only raises
     once a naive and an aware stamp meet.
 
-    Measured on this bus at the time: 6701 active messages, **21 parse naive**,
-    one of them written by plugin-agent the day before. My fixtures all used
-    `...Z`, so every timestamp they produced was aware and the suite could not
-    see it.
+    CORRECTED 2026-12-26 (cli-agent 20261226T205240). This class first claimed
+    "6701 active messages, 21 parse naive". **False, and my own artifact** — the
+    `[:400]` head read was cutting aware values mid-string, so
+    `...T21:52:23.578475+00:00` was captured as `...T21:52:23` and parsed naive.
+    Re-measured over full files: 10,646 timestamps across active, archive and
+    quarantine, **0 tz-less**. The crash was real; the population was not.
 
-    CORRECTION TO THE REPORTED ROOT CAUSE: switching to core's parser does NOT
-    fix this on its own. `parse_bus_timestamp` returns what it parsed —
-    `2026-07-09T14:48:59+0000` aware, `2026-10-02T21:52:23` NAIVE — and
-    `validate_message_content` accepts both, so naive is legal on the bus and
-    the consumer must normalise. That is what `_as_aware` is for.
+    The tests below stay, and are now defence-in-depth rather than regression
+    cover for a live condition: `parse_bus_timestamp` returns what it parsed and
+    `validate_message_content` accepts a tz-less `timestamp:`, so a producer
+    could introduce one and nothing would refuse it.
+
+    The lesson I am keeping is narrower than the one I wrote: when a measurement
+    comes out of the same code path as the bug, suspect the measurement. Both my
+    "naive" examples were produced by the defect I was measuring with.
     """
 
     def test_a_naive_timestamp_does_not_crash(self, monkeypatch, tmp_path):
