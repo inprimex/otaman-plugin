@@ -753,36 +753,67 @@ QUIET_BAND_S = 2 * 3600
 QUIET_ESCALATED_S = 6 * 3600
 
 
-def _newest_bus_message_from(otaman_root: Path, agent: str) -> datetime | None:
-    """Newest `timestamp:` among active bus messages whose `from:` is *agent*.
+def _as_aware(stamp: datetime | None) -> datetime | None:
+    """UTC-normalise a bus timestamp.
 
-    Reads the FILES, not a stem glob: CC fan-out writes one file per recipient
-    sharing one frontmatter id, so 527 of 5832 ids on this bus have siblings
-    (cli-agent 20261226T162136) and a stem glob resolves to whichever copy the
-    shell returns first. Recency is unaffected by counting a send more than
-    once, so every matching file is read and the maximum taken.
+    CORE'S PARSER DOES NOT GUARANTEE AWARENESS, which is the correction to the
+    root cause reported for #158. `otaman_core.frontmatter.parse_bus_timestamp`
+    returns what it parsed: `2026-07-09T14:48:59+0000` comes back aware,
+    `2026-10-02T21:52:23` and `2026-12-25T08:25:07.4195` come back NAIVE, and
+    `validate_message_content` accepts all three — so naive timestamps are
+    legal on the bus and a consumer must handle them.
+
+    21 of 6701 active messages parse naive today, one of them written by this
+    agent yesterday. Mixing them with an aware `now()` is the TypeError, and
+    `Path.glob` being unsorted is why it was intermittent rather than constant:
+    the comparison only blows up once a naive and an aware stamp meet.
+
+    UTC is the right assumption, not a guess: every bus stem is a UTC instant
+    by construction and every producer writes `datetime.now(UTC)`.
     """
-    active = otaman_root / ".agents" / "bus" / "active"
-    if not active.is_dir():
+    if stamp is None:
         return None
-    newest: datetime | None = None
-    want = f"from: {agent}"
+    return stamp.replace(tzinfo=timezone.utc) if stamp.tzinfo is None else stamp
+
+
+def _newest_bus_message_by_agent(otaman_root: Path) -> dict[str, datetime]:
+    """`{agent: newest timestamp}` over active bus messages, in ONE pass.
+
+    One pass rather than per-agent: the previous shape re-scanned every file for
+    each session, so the cost multiplied by fleet size. Measured on this bus,
+    6701 files, full read plus `frontmatter.parse`: 1.39s once, against 0.20s
+    per agent for a truncated head read that also MISSED timestamps.
+
+    Reads the whole file and parses the frontmatter properly. The `[:400]` head
+    slice this replaces could cut a timestamp mid-value — `2026-10-02T21:5` was
+    a real capture — which `fromisoformat` then rejected and the loop silently
+    skipped, so a message counted as no work product at all.
+
+    Counting one logical send once per CC copy is harmless here: all copies
+    share a timestamp and only the maximum is kept (cli-agent 20261226T162136 —
+    527 of 5832 ids have siblings, so a stem glob would read an arbitrary one).
+    """
+    from otaman_core.frontmatter import parse as _fm_parse
+    from otaman_core.frontmatter import parse_bus_timestamp as _fm_timestamp
+
+    active = otaman_root / ".agents" / "bus" / "active"
+    newest: dict[str, datetime] = {}
+    if not active.is_dir():
+        return newest
     for f in active.glob("*.md"):
         try:
-            head = f.read_text(encoding="utf-8", errors="replace")[:400]
-        except OSError:
+            fm, _body = _fm_parse(f.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
             continue
-        if want not in head:
+        sender = fm.get("from")
+        if not isinstance(sender, str) or not sender:
             continue
-        m = re.search(r"(?m)^timestamp:\s*(\S+)", head)
-        if not m:
+        stamp = _as_aware(_fm_timestamp(fm.get("timestamp")))
+        if stamp is None:
             continue
-        try:
-            stamp = datetime.fromisoformat(m.group(1).replace("Z", "+00:00"))
-        except ValueError:
-            continue
-        if newest is None or stamp > newest:
-            newest = stamp
+        current = newest.get(sender)
+        if current is None or stamp > current:
+            newest[sender] = stamp
     return newest
 
 
@@ -802,13 +833,13 @@ def _newest_commit_by(cwd: str | None, agent: str) -> datetime | None:
     if r.returncode != 0 or not r.stdout.strip():
         return None
     try:
-        return datetime.fromisoformat(r.stdout.strip())
+        return _as_aware(datetime.fromisoformat(r.stdout.strip()))
     except ValueError:
         return None
 
 
 def _newest_work_product(
-    otaman_root: Path, agent: str, cwd: str | None, rec: dict
+    bus_newest: dict[str, datetime], agent: str, cwd: str | None, rec: dict
 ) -> tuple[datetime | None, str]:
     """Newest work product for *agent*, and which signal produced it.
 
@@ -820,7 +851,7 @@ def _newest_work_product(
     an agent has to declare.
     """
     candidates: list[tuple[datetime, str]] = []
-    msg = _newest_bus_message_from(otaman_root, agent)
+    msg = bus_newest.get(agent)
     if msg:
         candidates.append((msg, "bus message"))
     commit = _newest_commit_by(cwd, agent)
@@ -829,9 +860,9 @@ def _newest_work_product(
     raw_since = rec.get("since")
     if raw_since:
         try:
-            candidates.append(
-                (datetime.fromisoformat(str(raw_since).replace("Z", "+00:00")), "status transition")
-            )
+            since_dt = _as_aware(datetime.fromisoformat(str(raw_since).replace("Z", "+00:00")))
+            if since_dt:
+                candidates.append((since_dt, "status transition"))
         except ValueError:
             pass
     if not candidates:
@@ -865,6 +896,7 @@ def check_quiet_sessions(otaman_root: Path) -> list[Finding]:
     now = datetime.now(tz=timezone.utc)
     window = _halt_window_seconds(otaman_root)
     halted = {f.subject for f in check_halted_sessions(otaman_root) if f.verdict == "halted"}
+    bus_newest = _newest_bus_message_by_agent(otaman_root)
 
     out: list[Finding] = []
     for pid in sorted(pids):
@@ -886,15 +918,17 @@ def check_quiet_sessions(otaman_root: Path) -> list[Finding]:
         if not stamp:
             continue
         try:
-            activity = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+            activity = _as_aware(datetime.fromisoformat(str(stamp).replace("Z", "+00:00")))
         except ValueError:
+            continue
+        if activity is None:
             continue
         # Activity must be FRESH — a stale-activity session is HALTED's case,
         # and this check must never claim it.
         if (now - activity).total_seconds() > window:
             continue
 
-        product, signal = _newest_work_product(otaman_root, agent, cwd, rec)
+        product, signal = _newest_work_product(bus_newest, agent, cwd, rec)
         if product is None:
             out.append(
                 _not_checked(

@@ -67,12 +67,15 @@ class Fleet:
         # No git history in the fixture; the commit signal is covered separately.
         monkeypatch.setattr(rf, "_newest_commit_by", lambda cwd, agent: None)
 
-    def send(self, when: str, *, frm: str | None = None) -> None:
+    def send(self, when: str, *, frm: str | None = None, raw: str | None = None) -> None:
+        """*raw* writes the `timestamp:` value verbatim, to reproduce the real
+        shapes on the bus: naive, quoted, fractional, truncated."""
         frm = frm or self.agent
         stem = f"{when.replace('-', '').replace(':', '')}-{frm}-to-human-probe"
         (self.root / ".agents" / "bus" / "active" / f"{stem}.md").write_text(
             f"---\nid: {stem}\nfrom: {frm}\nto: human\npriority: normal\ntype: info\n"
-            f"timestamp: {when}\nstatus: pending\n---\n\n## Subject: probe\n\nbody\n",
+            f"timestamp: {raw if raw is not None else when}\n"
+            f"status: pending\n---\n\n## Subject: probe\n\nbody\n",
             encoding="utf-8",
         )
 
@@ -245,3 +248,90 @@ class TestTheSignalChoiceIsHonest:
             "a band tighter than HALTED's window would fire on sessions HALTED "
             "has not even considered yet"
         )
+
+
+class TestTheNaiveTimestampCrash:
+    """#158 shipped a TypeError. cli-agent hit it on the live bus within three
+    hours (20261226T165250) and core-agent explained the intermittency
+    (20261226T173406): `Path.glob` is unsorted, so the comparison only raises
+    once a naive and an aware stamp meet.
+
+    Measured on this bus at the time: 6701 active messages, **21 parse naive**,
+    one of them written by plugin-agent the day before. My fixtures all used
+    `...Z`, so every timestamp they produced was aware and the suite could not
+    see it.
+
+    CORRECTION TO THE REPORTED ROOT CAUSE: switching to core's parser does NOT
+    fix this on its own. `parse_bus_timestamp` returns what it parsed —
+    `2026-07-09T14:48:59+0000` aware, `2026-10-02T21:52:23` NAIVE — and
+    `validate_message_content` accepts both, so naive is legal on the bus and
+    the consumer must normalise. That is what `_as_aware` is for.
+    """
+
+    def test_a_naive_timestamp_does_not_crash(self, monkeypatch, tmp_path):
+        f = Fleet(tmp_path, updated_at=ago(minutes=2), since=ago(days=3))
+        f.arm(monkeypatch)
+        f.send(ago(days=3), raw="2026-10-02T21:52:23")
+        found = rf.check_quiet_sessions(f.root)  # raised TypeError before the fix
+        assert [x.verdict for x in found] == ["quiet"]
+
+    def test_naive_and_aware_MIXED_is_the_intermittent_case(self, monkeypatch, tmp_path):
+        """The population that only blows up when both shapes meet, which is why
+        a green run proved nothing (cli-agent 20261226T172220: crashed at 16:49,
+        passed at 17:21, no commit, clean tree)."""
+        f = Fleet(tmp_path, updated_at=ago(minutes=2), since=ago(days=3))
+        f.arm(monkeypatch)
+        f.send(ago(days=4), raw="2026-10-02T21:52:23")
+        f.send(ago(days=3))
+        f.send(ago(days=5), raw="2026-12-01T08:25:07.4195")
+        found = rf.check_quiet_sessions(f.root)
+        assert [x.verdict for x in found] == ["quiet"]
+
+    def test_a_naive_timestamp_still_COUNTS_as_a_work_product(self, monkeypatch, tmp_path):
+        """Not crashing is not enough — a naive stamp must be read, not skipped,
+        or a recently-active agent is reported QUIET on a technicality."""
+        f = Fleet(tmp_path, updated_at=ago(minutes=2), since=ago(days=3))
+        f.arm(monkeypatch)
+        recent = (datetime.now(tz=timezone.utc) - timedelta(minutes=5)).strftime(
+            "%Y-%m-%dT%H:%M:%S.%f"
+        )
+        f.send(ago(days=3), raw=recent)
+        assert rf.check_quiet_sessions(f.root) == [], "naive-but-recent is still progress"
+
+    def test_as_aware_normalises_to_utc_not_local(self):
+        naive = datetime(2026, 10, 2, 21, 52, 23)
+        out = rf._as_aware(naive)
+        assert out is not None and out.tzinfo is timezone.utc
+        assert out.hour == 21, "UTC assumption, not a local-time shift"
+
+    def test_an_unparseable_timestamp_is_skipped_not_fatal(self, monkeypatch, tmp_path):
+        """A quoted value and a value truncated mid-string both appear on the
+        real bus. The `[:400]` head read this replaces produced `2026-10-02T21:5`
+        by cutting one in half."""
+        f = Fleet(tmp_path, updated_at=ago(minutes=2), since=ago(days=3))
+        f.arm(monkeypatch)
+        f.send(ago(days=3), raw="'2026-09-20T21:18:24Z'")
+        f.send(ago(days=4), raw="2026-10-02T21:5")
+        f.send(ago(days=3))
+        assert [x.verdict for x in rf.check_quiet_sessions(f.root)] == ["quiet"]
+
+    def test_the_frontmatter_is_parsed_not_sliced(self):
+        """A head slice is what truncated a timestamp. Pin that the replacement
+        reads the file and parses frontmatter through core."""
+        src = Path(rf.__file__).read_text(encoding="utf-8")
+        body = src[
+            src.index("def _newest_bus_message_by_agent") : src.index("def _newest_commit_by")
+        ]
+        # The docstring CITES the old slice deliberately, so strip the prose and
+        # assert against the executable lines only — the same distinction the
+        # observers checker needed ("the only hardcoded kind name is in PROSE").
+        code = body.split('"""')[2]
+        assert "[:400]" not in code, "a head slice can cut a timestamp in half"
+        assert "frontmatter" in code
+
+    def test_it_is_ONE_pass_not_one_per_agent(self):
+        """The per-agent scan multiplied cost by fleet size. Signature change is
+        the guard: the helper takes a precomputed map, so it cannot re-scan."""
+        import inspect
+
+        assert "bus_newest" in inspect.signature(rf._newest_work_product).parameters
