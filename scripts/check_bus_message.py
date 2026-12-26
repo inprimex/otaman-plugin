@@ -24,6 +24,7 @@ text ack markers, not bus messages) and denies the tool call if
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -54,6 +55,32 @@ def _is_bus_message_path(path_str: str) -> bool:
     return "bus" in parts and ".agents" in parts
 
 
+#: A heredoc write, which is how an agent hand-writes a bus message from Bash:
+#:
+#:     cat > .agents/bus/active/<stem>.md <<'EOF'
+#:     ...
+#:     EOF
+#:
+#: Deliberately narrow. `check-ownership.sh` established the house pattern for
+#: Bash coverage — extract what can be read statically, allow what cannot, and
+#: say so ("not all Bash writes can be detected statically"). A printf pipeline,
+#: a `python - <<PY` that writes the file itself, or a path built from a
+#: variable are all out of reach, and pretending otherwise would be the
+#: derivation-shorter-than-the-truth failure cli-agent paid for twice on
+#: 2026-12-25.
+_HEREDOC_WRITE_RE = re.compile(
+    r">>?\s*(?P<path>[^\s;|&<>()]+)\s*"
+    r"<<-?\s*(?P<q>['\"]?)(?P<tag>[A-Za-z_][A-Za-z0-9_]*)(?P=q)[^\n]*\n"
+    r"(?P<body>.*?)\n(?P=tag)\s*$",
+    re.DOTALL | re.MULTILINE,
+)
+
+
+def _bash_heredoc_writes(command: str) -> list[tuple[str, str]]:
+    """``(path, would-be content)`` for each heredoc write in *command*."""
+    return [(m.group("path"), m.group("body") + "\n") for m in _HEREDOC_WRITE_RE.finditer(command)]
+
+
 def _resulting_content(tool_name: str, tool_input: dict, file_path: str) -> str | None:
     """The file content the tool call would produce, so Edit (a partial
     diff) is validated on the same footing as Write (a full replacement)."""
@@ -76,23 +103,8 @@ def _resulting_content(tool_name: str, tool_input: dict, file_path: str) -> str 
     return None
 
 
-def main() -> int:
-    try:
-        data = json.loads(sys.stdin.read())
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return 0  # Can't parse — fail open, matching the rest of the hook chain.
-
-    tool_name = data.get("tool_name", "")
-    tool_input = data.get("tool_input") or {}
-    file_path = tool_input.get("file_path") or data.get("file_path") or ""
-
-    if not _is_bus_message_path(file_path):
-        return 0
-
-    content = _resulting_content(tool_name, tool_input, file_path)
-    if content is None:
-        return 0
-
+def _validate_or_deny(file_path: str, content: str) -> None:
+    """Validate *content* as the would-be bus message at *file_path*; deny on error."""
     from otaman_core._resolve import find_maestro_root
     from otaman_core.validate_message import load_known_agents, validate_message_content
 
@@ -105,6 +117,39 @@ def main() -> int:
             + "; ".join(errors)
             + "). See otaman_core.validate_message for the schema."
         )
+
+
+def main() -> int:
+    try:
+        data = json.loads(sys.stdin.read())
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return 0  # Can't parse — fail open, matching the rest of the hook chain.
+
+    tool_name = data.get("tool_name", "")
+    tool_input = data.get("tool_input") or {}
+    file_path = tool_input.get("file_path") or data.get("file_path") or ""
+
+    # BASH IS THE UNGUARDED TRANSPORT, and it is the one this fleet actually
+    # uses: every agent runs under a prefer-Bash-for-edits instruction, so the
+    # Write/Edit matcher guards the path nobody takes. core-agent and cli-agent
+    # both measured the registration gap (20261226T125058, 20261226T130632);
+    # `check-ownership.sh` was already covered under both matchers, this was
+    # not. Same shape as every other guard found this week: it covered the
+    # careful route.
+    if tool_name == "Bash":
+        for path, content in _bash_heredoc_writes(tool_input.get("command") or ""):
+            if _is_bus_message_path(path):
+                _validate_or_deny(path, content)
+        return 0
+
+    if not _is_bus_message_path(file_path):
+        return 0
+
+    content = _resulting_content(tool_name, tool_input, file_path)
+    if content is None:
+        return 0
+
+    _validate_or_deny(file_path, content)
     return 0
 
 
