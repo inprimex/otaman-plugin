@@ -224,10 +224,33 @@ class TestTheSignalChoiceIsHonest:
         body = src[src.index("def _newest_work_product") : src.index("def check_quiet_sessions")]
         assert "updated_at" not in body.split('"""')[2], "updated_at must not be a candidate"
 
-    def test_since_IS_a_work_product_because_it_needs_a_declaration(self, monkeypatch, tmp_path):
+    def test_since_is_NOT_a_work_product_a_sweeper_can_write_it(self, monkeypatch, tmp_path):
+        """REVERSED 2026-12-26. This test previously asserted the opposite, on
+        the reasoning that `since` moves only on a declared state transition.
+        A sweeper falsified that: the 13:38 sweep wrote a fresh `since` for
+        eleven agents that none of them declared.
+
+        core-agent's framing (20261226T211842) is the rule — `since` is
+        testimony from the record under suspicion, where a bus message and a
+        commit are artifacts left OUTSIDE it. A fresh `since` with no external
+        artifact must NOT clear the check, or two hours after any sweep the
+        whole fleet reads as productive."""
         f = Fleet(tmp_path, updated_at=ago(minutes=2), since=ago(minutes=5))
         f.arm(monkeypatch)
-        assert rf.check_quiet_sessions(f.root) == []
+        f.send(ago(days=3))
+        (found,) = rf.check_quiet_sessions(f.root)
+        assert found.verdict == "quiet", "a fresh `since` alone is not progress"
+        assert found.evidence["work_product_signal"] == "bus message"
+
+    def test_with_NO_external_artifact_it_is_not_checked_not_cleared(self, monkeypatch, tmp_path):
+        """The honest fallback once `since` is gone: absence of evidence renders
+        NOT-CHECKED rather than being converted into evidence from the suspect.
+        Costs nothing in practice — all 11 agents with a status record on this
+        tenant have at least one bus message."""
+        f = Fleet(tmp_path, updated_at=ago(minutes=2), since=ago(minutes=5))
+        f.arm(monkeypatch)
+        (found,) = rf.check_quiet_sessions(f.root)
+        assert found.verdict == "not-checked"
 
     def test_quiet_is_a_declared_verdict(self):
         assert "quiet" in rf.Verdict.__args__

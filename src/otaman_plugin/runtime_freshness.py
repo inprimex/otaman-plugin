@@ -868,14 +868,31 @@ def _newest_work_product(
     commit = _newest_commit_by(cwd, agent)
     if commit:
         candidates.append((commit, "commit"))
-    raw_since = rec.get("since")
-    if raw_since:
-        try:
-            since_dt = _as_aware(datetime.fromisoformat(str(raw_since).replace("Z", "+00:00")))
-            if since_dt:
-                candidates.append((since_dt, "status transition"))
-        except ValueError:
-            pass
+    # `since` IS NOT A WORK PRODUCT, and shipping it as one was the defect.
+    # core-agent's framing (20261226T211842): it is testimony from the record
+    # under suspicion. The other two signals are artifacts the agent left
+    # OUTSIDE this file — a bus message, a commit — and only a progressing agent
+    # produces those. `since` is the record vouching for itself.
+    #
+    # Not hypothetical: the 2026-12-26T13:38 sweep wrote a fresh `since` for
+    # eleven agents that none of them declared, so for two hours every one of
+    # them would have had a "work product" recent enough to clear this check —
+    # in exactly the window a sweep had just hidden a real halt.
+    #
+    # AND THE FORGERY DECAYS BACKWARDS. Measured 23:17, five hours after the
+    # sweep: `since` is re-stamped only on a genuine state TRANSITION, not on
+    # any write. adapters/cli/core-agent all carried the fabricated 13:38 at
+    # core-agent's 21:18 count and all three now carry a real one, because they
+    # transitioned. The two still carrying it (mgmt-agent, plugin-agent) are the
+    # two that never left the swept state. So the forged value self-clears for
+    # healthy agents and persists indefinitely for stuck ones — exactly inverted
+    # from what a detection signal needs.
+    #
+    # Dropping it costs nothing, measured rather than assumed: all 11 agents
+    # with a status record on this tenant have at least one bus message, so no
+    # agent loses its only signal. An agent with no external artifact at all now
+    # renders NOT-CHECKED ("nothing to date from"), which is the honest verdict —
+    # better than converting absence-of-evidence into evidence-from-the-suspect.
     if not candidates:
         return None, "none"
     stamp, which = max(candidates, key=lambda c: c[0])
