@@ -48,7 +48,7 @@ from typing import Any, Literal
 
 from otaman_plugin import __version__
 
-Verdict = Literal["fresh", "stale", "skewed", "halted", "not-checked"]
+Verdict = Literal["fresh", "stale", "skewed", "halted", "quiet", "not-checked"]
 
 #: Only these inputs are snapshotted when a session starts. Hook SCRIPT bodies
 #: are deliberately absent — see D3; they are read at invocation and are live.
@@ -745,6 +745,206 @@ def _status_record(otaman_root: Path, agent: str) -> dict[str, str]:
     return out
 
 
+#: QUIET bands for work-product staleness, in seconds. Advisory at both levels —
+#: neither is HALTED and neither demands a human. cli-agent's framing
+#: (20261226T135142): "make it advisory and generous rather than precise,
+#: because the honest position is that neither of us has the distribution".
+QUIET_BAND_S = 2 * 3600
+QUIET_ESCALATED_S = 6 * 3600
+
+
+def _newest_bus_message_from(otaman_root: Path, agent: str) -> datetime | None:
+    """Newest `timestamp:` among active bus messages whose `from:` is *agent*.
+
+    Reads the FILES, not a stem glob: CC fan-out writes one file per recipient
+    sharing one frontmatter id, so 527 of 5832 ids on this bus have siblings
+    (cli-agent 20261226T162136) and a stem glob resolves to whichever copy the
+    shell returns first. Recency is unaffected by counting a send more than
+    once, so every matching file is read and the maximum taken.
+    """
+    active = otaman_root / ".agents" / "bus" / "active"
+    if not active.is_dir():
+        return None
+    newest: datetime | None = None
+    want = f"from: {agent}"
+    for f in active.glob("*.md"):
+        try:
+            head = f.read_text(encoding="utf-8", errors="replace")[:400]
+        except OSError:
+            continue
+        if want not in head:
+            continue
+        m = re.search(r"(?m)^timestamp:\s*(\S+)", head)
+        if not m:
+            continue
+        try:
+            stamp = datetime.fromisoformat(m.group(1).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if newest is None or stamp > newest:
+            newest = stamp
+    return newest
+
+
+def _newest_commit_by(cwd: str | None, agent: str) -> datetime | None:
+    """Newest commit authored by *agent* in the checkout at *cwd*."""
+    if not cwd:
+        return None
+    try:
+        r = subprocess.run(
+            ["git", "-C", cwd, "log", "-1", "--format=%cI", f"--author={agent}"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0 or not r.stdout.strip():
+        return None
+    try:
+        return datetime.fromisoformat(r.stdout.strip())
+    except ValueError:
+        return None
+
+
+def _newest_work_product(
+    otaman_root: Path, agent: str, cwd: str | None, rec: dict
+) -> tuple[datetime | None, str]:
+    """Newest work product for *agent*, and which signal produced it.
+
+    A work product is something only a PROGRESSING agent emits. `updated_at` is
+    deliberately excluded — it is refreshed by `status-heartbeat.sh` on any tool
+    call, so it proves ACTIVITY, not progress, and a loop that never exits keeps
+    it fresh forever (plugin-agent's seven `until gh pr checks` watchers,
+    2026-12-10). `since` IS included: it moves only on a state transition, which
+    an agent has to declare.
+    """
+    candidates: list[tuple[datetime, str]] = []
+    msg = _newest_bus_message_from(otaman_root, agent)
+    if msg:
+        candidates.append((msg, "bus message"))
+    commit = _newest_commit_by(cwd, agent)
+    if commit:
+        candidates.append((commit, "commit"))
+    raw_since = rec.get("since")
+    if raw_since:
+        try:
+            candidates.append(
+                (datetime.fromisoformat(str(raw_since).replace("Z", "+00:00")), "status transition")
+            )
+        except ValueError:
+            pass
+    if not candidates:
+        return None, "none"
+    stamp, which = max(candidates, key=lambda c: c[0])
+    return stamp, which
+
+
+def check_quiet_sessions(otaman_root: Path) -> list[Finding]:
+    """Sessions that are ACTIVE but producing nothing.
+
+    The third state the two signals disambiguate, agreed with cli-agent
+    (20261226T135142) after I could not reproduce their original mechanism:
+
+        activity STALE + product stale  -> HALTED  (check_halted_sessions, unchanged)
+        activity FRESH + product stale  -> QUIET   (here)
+        activity fresh + product fresh  -> alive
+
+    Deliberately NOT folded into HALTED. A human answering a prompt does nothing
+    for seven watcher loops and killing a loop does nothing for a frozen prompt,
+    so one verdict for two remedies would misdirect whoever reads it. Keeping
+    them apart also means this adds NO false positives in the expensive
+    direction: every current HALTED result is byte-identical.
+    """
+    pids = _sessions_for(otaman_root)
+    if pids is None:
+        return [_not_checked("agent sessions", "quiet", "cannot enumerate processes (no pgrep/ps)")]
+    if not pids:
+        return []
+
+    now = datetime.now(tz=timezone.utc)
+    window = _halt_window_seconds(otaman_root)
+    halted = {f.subject for f in check_halted_sessions(otaman_root) if f.verdict == "halted"}
+
+    out: list[Finding] = []
+    for pid in sorted(pids):
+        subject = f"session pid {pid}"
+        cwd = _proc_cwd(pid)
+        agent = _repo_owner_for_cwd(otaman_root, cwd) if cwd else None
+        if agent is None:
+            continue
+        full_subject = f"{agent} ({subject})"
+        # Already HALTED is the activity-stale case; reporting both would name
+        # one session twice with two different remedies.
+        if full_subject in halted:
+            continue
+        rec = _status_record(otaman_root, agent)
+        if rec.get("state", "") not in _HALT_STATES:
+            continue
+
+        stamp = rec.get("updated_at") or rec.get("since")
+        if not stamp:
+            continue
+        try:
+            activity = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        # Activity must be FRESH — a stale-activity session is HALTED's case,
+        # and this check must never claim it.
+        if (now - activity).total_seconds() > window:
+            continue
+
+        product, signal = _newest_work_product(otaman_root, agent, cwd, rec)
+        if product is None:
+            out.append(
+                _not_checked(
+                    full_subject, "quiet", "no bus message, commit or state transition to date from"
+                )
+            )
+            continue
+        idle = (now - product).total_seconds()
+        if idle <= QUIET_BAND_S:
+            continue
+
+        hours = int(idle // 3600)
+        escalated = idle > QUIET_ESCALATED_S
+        task = rec.get("task") or ""
+        doing = f" on '{task}'" if task and task != "null" else " (no task named)"
+        out.append(
+            Finding(
+                subject=full_subject,
+                check="quiet",
+                verdict="quiet",
+                reason=(
+                    f"making tool calls{doing}, but has produced nothing for {hours}h "
+                    f"(newest work product: {signal}). Activity is fresh, so it is NOT "
+                    f"halted — a human at the pane would find nothing to answer. "
+                    + (
+                        "Past the escalated band: treat a loop that cannot exit as the "
+                        "first hypothesis."
+                        if escalated
+                        else "Advisory — a long single task (a large test run, a refactor) "
+                        "looks like this and is fine."
+                    )
+                ),
+                remedy=(
+                    f"Check what {agent} is actually running before interrupting it. "
+                    f"If it is a watch/poll loop, kill the loop — answering a prompt "
+                    f"does nothing here. Nothing blocks on this verdict."
+                ),
+                evidence={
+                    "newest_work_product": product.isoformat(),
+                    "work_product_signal": signal,
+                    "idle_seconds": int(idle),
+                    "activity_seconds": int((now - activity).total_seconds()),
+                    "band_seconds": QUIET_BAND_S,
+                    "escalated": escalated,
+                },
+            )
+        )
+    return out
+
+
 def check_halted_sessions(otaman_root: Path) -> list[Finding]:
     pids = _sessions_for(otaman_root)
     if pids is None:
@@ -1154,6 +1354,7 @@ def assess(otaman_root: Path) -> list[Finding]:
     out.extend(check_daemon_vs_config(otaman_root))
     out.extend(check_bundle_vs_latest_release(otaman_root))
     out.extend(check_halted_sessions(otaman_root))
+    out.extend(check_quiet_sessions(otaman_root))
     out.extend(check_harness_vs_pin(otaman_root))
     out.extend(check_instructions_vs_generator(otaman_root))
     out.extend(check_checkout_vs_remote(otaman_root))
