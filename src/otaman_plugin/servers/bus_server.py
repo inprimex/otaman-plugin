@@ -34,6 +34,12 @@ from otaman_core.bus_stem import slugify as _slugify
 #: forbade an inline vocabulary fallback in observers_resolve.py (osr 4.1).
 from otaman_core.validate_message import subject_refusal as _subject_refusal
 
+#: Stands in for the filename stem inside the message body until the name is
+#: known. Same device cli's `complete.py` uses for the same reason: the id must
+#: equal the stem, and the stem is not final until the writer has resolved any
+#: same-second collision.
+_STEM_PLACEHOLDER = "__OTAMAN_STEM__"
+
 mcp = FastMCP(
     name="otaman-bus",
     instructions=(
@@ -1250,8 +1256,24 @@ def otaman_send(
     # `from`/`to` keep the bare-name convention every consumer keys on; the
     # canonical URIs travel in from-uri/to-uri with from_org/to_org
     # projections (schema-v2, emitted only when the layout is derivable).
+    # THE ID IS THE STEM OF THE FILE IT LANDS IN, substituted per copy below.
+    #
+    # It was `{ts}-{agent[:8]}` — second-resolution AND truncated to eight
+    # characters of the sender, so two messages from one agent in one second
+    # shared an id. cli-agent measured the result across this program's 7220
+    # active messages (20261227T054009): 529 ids held by more than one file,
+    # and 104 of those are DISTINCT MESSAGES rather than CC copies — e.g. two
+    # spec-agent pings about different repos both filed as
+    # `20260831T200344-spec-age`.
+    #
+    # `otaman ack` keys on the id, so a collision means acking one message can
+    # resolve another. cli fixed their own writer in B2
+    # (bus_messaging.py:462) and theirs is now id == stem for every copy,
+    # verified empirically: 185 of my own recent sends have id == stem and 0
+    # mismatches. This writer was the last one still emitting the old form —
+    # and its own docstring claims the two paths produce byte-identical files.
     content = f"""---
-id: {ts}-{agent[:8]}
+id: {_STEM_PLACEHOLDER}
 from: {agent}
 to: {to_agent}
 {cc_line}{change_line}{acting_human_line}{uri_lines}priority: {priority}
@@ -1280,7 +1302,7 @@ status: pending
     bus = _bus_dir(delivery_root)
     bus.mkdir(parents=True, exist_ok=True)
     msg_path = bus / filename
-    msg_path.write_text(content, encoding="utf-8")
+    msg_path.write_text(content.replace(_STEM_PLACEHOLDER, msg_path.stem), encoding="utf-8")
 
     # Write one CC copy per recipient. Each carries `x-cc: true` injected
     # into the frontmatter (original primary file is never modified). The
@@ -1299,7 +1321,14 @@ status: pending
                 timestamp=ts, sender=agent, recipient=to_agent, slug=f"cc-{rcpt}-{slug}"
             )
             cc_path = bus / cc_filename
-            cc_path.write_text(cc_content, encoding="utf-8")
+            # Each copy carries its OWN stem, matching cli's writer — verified
+            # empirically against their sends: every CC copy's id equals its
+            # own filename, never the primary's. Copies sharing one id is the
+            # old form's artifact, not a convention to preserve: it is what
+            # makes `otaman ack` unable to tell two recipients' copies apart.
+            cc_path.write_text(
+                cc_content.replace(_STEM_PLACEHOLDER, cc_path.stem), encoding="utf-8"
+            )
             cc_copies.append(cc_path.stem)
 
     # blocked-entry-lifecycle 1.2: tombstone matching ## Blocked: entries in
