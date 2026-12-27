@@ -177,6 +177,28 @@ def _task_blocks(content: str) -> list[tuple[str, bool, str]]:
     return blocks
 
 
+#: An @-token SHAPED like an annotation: the `@` must open a token — start of
+#: the block, or after whitespace or one of ( ` [ .
+#:
+#: The old pattern was a bare `re.search(r"@([A-Za-z0-9][\w-]*)", block)`: no
+#: boundary, first-wins. spec-agent measured the cost (20261227T122818) — their
+#: prose carried `e2e01@51.158.148.200` and the systemd template unit
+#: `otaman-runner@otaman-dev.service`, which parsed as `@51` and `@otaman-dev`,
+#: resolved to no owner, and dropped ALL 32 tasks in the file, not just two.
+#:
+#: core-agent measured the boundary property across openspec (20261227T122733):
+#: 2294 @-tokens follow whitespace or ( ` [ , 121 follow a word character, and
+#: not one of the 121 is an annotation. Re-measured on tasks.md alone: 10
+#: embedded tokens — h@51.158.148.200, c@1.10.0, b@local, r@host.example.com,
+#: e@otaman-dev.service — again zero annotations. Both of spec-agent's cases
+#: are in that set, so the boundary alone fixes the whole-file shape.
+#:
+#: `\w` keeps dots OUT of the token, so `otaman-dev.service` cannot contribute
+#: `.service` to a repo name; the boundary is what stops it being read at all.
+_AT_TOKEN_PATTERN = r"(?:(?<=\s)|(?<=[(`\[])|(?<=\A))@([A-Za-z0-9][\w-]*)"
+_AT_TOKEN_RE = re.compile(_AT_TOKEN_PATTERN)
+
+
 def parse_tasks_md(tasks_path: Path) -> list[dict[str, Any]]:
     """Parse a tasks.md file into structured task items.
 
@@ -206,12 +228,15 @@ def parse_tasks_md(tasks_path: Path) -> list[dict[str, Any]]:
         # first line (was map_tasks.py:137), so `... @otaman-plugin and then
         # more words` parsed as unannotated — measured, and it then reached the
         # right owner only by accident through the keyword matcher D1 deletes.
-        at_match = re.search(r"@([A-Za-z0-9][\w-]*)", block)
-        if at_match:
-            annotation = at_match.group(1)
+        candidates = [m.group(1) for m in _AT_TOKEN_RE.finditer(block)]
+        if candidates:
+            # First-wins is PROVISIONAL here. `_resolve_task` has `ownership`
+            # and picks the candidate that resolves; this keeps the previous
+            # value for the single-candidate case, which is almost all of them.
+            annotation = candidates[0]
             # Strip it from the DISPLAY text only when it trails the first
             # line, preserving the previous rendering for the common case.
-            trailing = re.search(r"\s*@([A-Za-z0-9][\w-]*)\s*$", first_line)
+            trailing = re.search(_AT_TOKEN_PATTERN + r"\s*$", first_line)
             if trailing:
                 text = first_line[: trailing.start()].strip()
 
@@ -227,6 +252,10 @@ def parse_tasks_md(tasks_path: Path) -> list[dict[str, Any]]:
                 "done": done,
                 "group": group,
                 "annotation": annotation,
+                # Every boundary-shaped @-token in the block, in order. The
+                # resolver needs them all: one of them may be prose that
+                # happens to name a real repo, and position cannot tell which.
+                "annotation_candidates": candidates,
                 # Kept for callers that read it; it is the annotation, never a
                 # guess. `infer_repo_from_task` and its keyword sets are gone
                 # (design D1) and there is deliberately no flag to revive them.
@@ -272,6 +301,42 @@ def resolve_task_owner(
     task["routed_by"] = None
 
     annotation = task.get("annotation")
+
+    # Position never decides between two annotations. `parse_tasks_md` cannot
+    # tell an annotation from prose naming a real repo — only `ownership` can —
+    # so it hands over every boundary-shaped candidate and the choice is made
+    # here (spec-agent 20261227T122818: "the resolver itself surface the
+    # ambiguity it already sees").
+    candidates = list(
+        dict.fromkeys(task.get("annotation_candidates") or ([annotation] if annotation else []))
+    )
+    if candidates:
+        resolvable = [c for c in candidates if c in ownership]
+        if len(resolvable) > 1:
+            # Two owners asked for by one task. First-wins answered this
+            # silently by position: a task annotated @otaman-specs whose prose
+            # named @otaman-core went to core-agent with no trace. A question
+            # is not a routing decision.
+            named = ", ".join(f"@{c}" for c in resolvable)
+            task["repo"], task["owner"] = None, ""
+            task["drop_reason"] = (
+                f"carries {len(resolvable)} annotations that each resolve to an "
+                f"owner ({named}) — routing by position would silently pick "
+                f"@{resolvable[0]}; name exactly one"
+            )
+            return task
+        if len(resolvable) == 1:
+            # NOT necessarily candidates[0]: prose may precede the annotation.
+            annotation = resolvable[0]
+        else:
+            # Nothing resolves. Keep the loud drop for a candidate SHAPED like
+            # one of our repos — a misspelt `@otaman-mobile` is a typo someone
+            # should hear about (20 in tasks.md today, all dropping). A
+            # non-repo-shaped token at a boundary is prose: `@solution` and
+            # `@local` appear in tasks.md and must not take dispatch down with
+            # them, which is exactly case 1's blast radius.
+            shaped = [c for c in candidates if c.startswith("otaman-")]
+            annotation = shaped[0] if shaped else None
     if annotation:
         if annotation in ownership:
             task["repo"], task["owner"] = annotation, ownership[annotation]
