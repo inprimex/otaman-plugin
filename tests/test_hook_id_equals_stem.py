@@ -25,13 +25,23 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 
 import pytest
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 POST_COMMIT = REPO / "scripts" / "post-commit-hook.sh"
 
-pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not on PATH")
+pytestmark = pytest.mark.skipif(
+    shutil.which("git") is None or shutil.which("bash") is None or sys.platform == "win32",
+    reason=(
+        "the commit hooks are POSIX shell and shell out to POSIX tools; on "
+        "Windows they cannot run at all, so a FAIL here reports a platform "
+        "artifact rather than a defect — the same distinction this repo ships "
+        "in doctor (#153): a check that cannot RUN must not render as a "
+        "definite failure"
+    ),
+)
 
 PLATFORM = """\
 project: acme
