@@ -1266,8 +1266,17 @@ def otaman_send(
     # spec-agent pings about different repos both filed as
     # `20260831T200344-spec-age`.
     #
-    # `otaman ack` keys on the id, so a collision means acking one message can
-    # resolve another. cli fixed their own writer in B2
+    # WHAT THE COLLISION ACTUALLY COSTS — corrected 2026-12-27. This said
+    # "`otaman ack` keys on the id, so a collision means acking one message can
+    # resolve another". FALSE, and mine: `bus_messaging.py:953` writes
+    # `acks_dir / f"{msg_file.stem}.{agent}.ack"` — the FILE's stem — so each
+    # copy has its own sidecar and acking one never touches another. cli-agent
+    # verified it against a replica of the live pair (20261227T072047).
+    #
+    # The real cost is id-based LOOKUP and audit: `otaman read <id>` refuses or
+    # resolves arbitrarily (runner-agent hit `20261002T184631-deploy-a` matching
+    # four files), and the confirmation ledger keys on "filename stem OR
+    # frontmatter id", so the id half stops being unique. cli fixed their own writer in B2
     # (bus_messaging.py:462) and theirs is now id == stem for every copy,
     # verified empirically: 185 of my own recent sends have id == stem and 0
     # mismatches. This writer was the last one still emitting the old form —

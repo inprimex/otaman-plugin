@@ -9,8 +9,12 @@ against 11 for the sender-truncation form plugin #166 fixed. Their worked
 example, id `20260104T100633-454248d`: a spec-change notification and a
 post-commit review from one commit.
 
-`otaman ack` keys on the id, so a collision means acking one message can resolve
-another.
+CORRECTED 2026-12-27: this claimed `otaman ack` keys on the id, so a collision
+meant acking one message could resolve another. False — `bus_messaging.py:953`
+keys the sidecar on the FILE's stem, so acknowledgement was never affected
+(cli-agent verified against a replica, 20261227T072047). The real cost is
+id-based LOOKUP: `otaman read <id>` refuses or resolves arbitrarily, and the
+confirmation ledger's "stem OR id" key loses uniqueness on the id half.
 
 THE WORSE HALF, which nobody reported: `cat > "$MSG_FILE"` TRUNCATES. Two
 commits in the same second in one repo silently lost the first message — no
