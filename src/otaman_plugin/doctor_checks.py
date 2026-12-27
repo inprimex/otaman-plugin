@@ -55,6 +55,15 @@ class DoctorWarning:
         message: Human-readable description of the finding.
         repo: Repo name from ``platform.yaml`` this finding is about, if any.
         hint: Optional one-line suggested action.
+        evidence: Optional raw values behind the observation, so a renderer or a
+            gate record can show the same numbers without recomputing them or
+            parsing ``message``. Added 2026-12-27: `check_runtime_freshness`
+            mapped `Finding.evidence` to nothing, so plugin #163 could set it
+            perfectly and cli still received nothing — the carrier did not
+            exist (cli-agent measured it, 20261227T022738). Trailing and
+            defaulted, so every existing construction is unaffected; cli reads
+            it with `getattr(w, "evidence", None)` and therefore tolerates a
+            bundle whose plugin predates this.
     """
 
     severity: Severity
@@ -62,6 +71,7 @@ class DoctorWarning:
     message: str
     repo: str | None = None
     hint: str | None = None
+    evidence: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -380,6 +390,14 @@ def check_runtime_freshness(otaman_root: Path) -> list[DoctorWarning]:
         # one verdict here nothing else on the fleet reports.
         "halted": "error",
         "not-checked": "info",
+        # QUIET is advisory by construction — it names a session that is making
+        # tool calls and producing nothing, which needs a loop killed rather
+        # than a human at a pane, and nothing blocks on it. It was absent here
+        # and fell to the `.get` default of "warn", which overstated it against
+        # its own design. Declared rather than defaulted, so the next verdict
+        # added to the module fails loudly here instead of silently renting
+        # someone else's severity.
+        "quiet": "info",
     }
     out: list[DoctorWarning] = []
     for f in assess(otaman_root):
@@ -392,6 +410,7 @@ def check_runtime_freshness(otaman_root: Path) -> list[DoctorWarning]:
                 code=f"SRF_{slug}",
                 message=f"{f.subject}: {f.reason}",
                 hint=f.remedy,
+                evidence=f.evidence,
             )
         )
     return out
