@@ -188,13 +188,26 @@ def _agent_pids() -> list[int] | None:
     return pids
 
 
-def _not_checked(subject: str, check: str, reason: str) -> Finding:
+def _not_checked(
+    subject: str, check: str, reason: str, evidence: dict[str, Any] | None = None
+) -> Finding:
+    """A `not-checked` finding, optionally carrying the values behind it.
+
+    `evidence` is optional because most not-checked cases have nothing to
+    report — the check could not run at all. Where there ARE numbers, pass
+    them: this dataclass's own docstring says evidence exists "so the console
+    and a gate record can show the same numbers without recomputing them", and
+    a consumer left to parse the reason prose is the thing that promise exists
+    to prevent (cli-agent offered to build the render and asked for the field
+    shape, 20261227T020801).
+    """
     return Finding(
         subject=subject,
         check=check,
         verdict="not-checked",
         reason=reason,
         remedy="This is 'could not check', not 'checked clean'.",
+        evidence=evidence,
     )
 
 
@@ -1046,12 +1059,17 @@ def check_halted_sessions(otaman_root: Path) -> list[Finding]:
     # the window. A stale-inputs session inside the window needs no mention from
     # this check, and check 1 already reports the staleness itself. On the live
     # fleet that is 2 rows, not 9.
-    stale_pids = {f.subject for f in check_sessions_vs_inputs(otaman_root) if f.verdict == "stale"}
+    # Keep the FINDING, not just the subject: its evidence names which input is
+    # stale, and a row that cannot say which one sends the reader looking.
+    stale_by_subject = {
+        f.subject: f for f in check_sessions_vs_inputs(otaman_root) if f.verdict == "stale"
+    }
 
     out: list[Finding] = []
     for pid in sorted(pids):
         subject = f"session pid {pid}"
-        undiagnosable = subject in stale_pids
+        stale_finding = stale_by_subject.get(subject)
+        undiagnosable = stale_finding is not None
         cwd = _proc_cwd(pid)
         agent = _repo_owner_for_cwd(otaman_root, cwd) if cwd else None
         if agent is None:
@@ -1082,6 +1100,7 @@ def check_halted_sessions(otaman_root: Path) -> list[Finding]:
             # Would have been HALTED, but this session's inputs are stale so its
             # silence has a second possible cause and we cannot tell them apart.
             # Say so, rather than vanish.
+            stale_ev = (stale_finding.evidence or {}) if stale_finding else {}
             out.append(
                 _not_checked(
                     f"{agent} ({subject})",
@@ -1090,6 +1109,17 @@ def check_halted_sessions(otaman_root: Path) -> list[Finding]:
                     "session's snapshotted inputs are stale, so its heartbeat hook may simply "
                     "not be loaded. Cannot distinguish a frozen session from a working one "
                     "with no heartbeat. Restart the session to make this answerable",
+                    {
+                        "agent": agent,
+                        "pid": pid,
+                        "state": state,
+                        "silent_seconds": int(silent),
+                        "window_seconds": window,
+                        "stale_input": stale_ev.get("input"),
+                        "stale_input_mtime": stale_ev.get("input_mtime"),
+                        "session_started_at": stale_ev.get("started_at"),
+                        "undiagnosable_because": "session-inputs-stale",
+                    },
                 )
             )
             continue
