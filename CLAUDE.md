@@ -19,19 +19,31 @@ launcher scripts. Part of the **[Otaman platform](https://github.com/inprimex/ot
 ## Development
 
 Requires Python 3.11+ and [`uv`](https://docs.astral.sh/uv/). The package
-depends on `otaman-core` as a sibling checkout.
+depends on `otaman-core` as a **sibling checkout** — `pyproject.toml` declares
+no `[tool.uv.sources]` for it, so nothing resolves `otaman-core` from a registry.
+There is deliberately **no workspace-root `pyproject.toml`**: CI generates an
+ephemeral one (`.github/workflows/test.yml`, "Generate workspace pyproject"),
+and the commands below wire the sibling up per-invocation instead. Do not
+create one to make an older command work — it would become a second, unversioned
+home for the member list.
 
 ```bash
-# From the workspace root (parent of the sibling checkouts):
-uv sync --all-packages
+# Run the test suite (wires the sibling path-dep for this invocation):
+uv run --isolated --no-project \
+  --with-editable ../otaman-core --with-editable '.[test]' \
+  pytest tests/ -q
 
-# Run the test suite:
-uv run --package otaman-plugin pytest
-
-# Lint + format (ruff is the single linter/formatter, pinned in CI):
-uvx ruff@0.16.3 check .
-uvx ruff@0.16.3 format --check .
+# Lint + format — ruff is the single linter/formatter, pinned ONCE in
+# `[dependency-groups] dev` and derived from there by CI. Install that exact
+# version rather than naming a number here, so this guide cannot drift from
+# the pin the way the previous one did:
+RUFF="$(grep -oE 'ruff==[0-9]+\.[0-9]+\.[0-9]+' pyproject.toml | head -1)"
+uv tool install "$RUFF" && ruff check . && ruff format --check .
 ```
+
+`pytest.ini_options.pythonpath` also puts `../otaman-cli/src` on the path (MCP
+tools and their tests import `otaman_cli.*`), so that checkout must exist too —
+it is not installed, only imported.
 
 The lint baseline lives in `pyproject.toml` under `[tool.ruff]`. CI runs
 `ruff check` + `ruff format --check` as required steps; keep both green.
