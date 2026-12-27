@@ -836,6 +836,54 @@ class TestAStaleInputsSessionIsNotCheckedNotSilent:
         assert f.verdict == "halted"
         assert "unanswered interactive prompt" in f.reason
 
+    def test_the_row_carries_EVIDENCE_not_just_prose(self, monkeypatch, tmp_path):
+        """`Finding.evidence` exists "so the console and a gate record can show
+        the same numbers without recomputing them" — this row shipped with
+        `evidence=None`, so a renderer had to parse the reason text. cli-agent
+        offered to build the doctor render and asked for the field shape
+        (20261227T020801); this IS the field shape."""
+        root, repo = self._fleet(tmp_path, updated_at=self._long_ago(90))
+        self._arm(monkeypatch, repo, stale_inputs=True)
+        (f,) = rf.check_halted_sessions(root)
+        ev = f.evidence or {}
+        for key in (
+            "agent",
+            "pid",
+            "state",
+            "silent_seconds",
+            "window_seconds",
+            "stale_input",
+            "undiagnosable_because",
+        ):
+            assert key in ev, f"renderers need {key!r}"
+        assert ev["undiagnosable_because"] == "session-inputs-stale"
+        assert ev["silent_seconds"] > ev["window_seconds"]
+
+    def test_it_names_WHICH_input_is_stale(self, monkeypatch, tmp_path):
+        """A row that cannot say which input went stale sends the reader
+        looking. The staleness finding already knows; carry it through rather
+        than re-deriving it in the renderer."""
+        root, repo = self._fleet(tmp_path, updated_at=self._long_ago(90))
+        pid = 99
+        monkeypatch.setattr(rf, "_sessions_for", lambda r: [pid])
+        monkeypatch.setattr(rf, "_proc_cwd", lambda p: repo)
+        monkeypatch.setattr(
+            rf,
+            "check_sessions_vs_inputs",
+            lambda r: [
+                rf.Finding(
+                    f"session pid {pid}",
+                    "session-inputs",
+                    "stale",
+                    "tree refreshed",
+                    evidence={"input": "/t/hooks.json", "input_mtime": "2026-12-25T22:58:36Z"},
+                )
+            ],
+        )
+        (f,) = rf.check_halted_sessions(root)
+        assert f.evidence["stale_input"] == "/t/hooks.json"
+        assert f.evidence["stale_input_mtime"] == "2026-12-25T22:58:36Z"
+
     def test_the_session_is_reported_exactly_once(self, monkeypatch, tmp_path):
         """Not halted AND not-checked — one verdict per session, the rule that
         keeps HALTED and QUIET from naming the same pid twice."""
