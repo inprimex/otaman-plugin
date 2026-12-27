@@ -884,6 +884,46 @@ class TestAStaleInputsSessionIsNotCheckedNotSilent:
         assert f.evidence["stale_input"] == "/t/hooks.json"
         assert f.evidence["stale_input_mtime"] == "2026-12-25T22:58:36Z"
 
+    def test_the_REMEDY_names_an_action_not_a_disclaimer(self, monkeypatch, tmp_path):
+        """core-agent would not ship it without this (20261227T022412): a
+        not-checked row that invites nothing becomes the new invisible —
+        "exactly how `[FAIL] plugin_doctor` sat unread this morning while
+        hiding two halted agents".
+
+        cli renders `Finding.remedy` as `Fix:` (#393), and this row shipped
+        with the generic "This is 'could not check', not 'checked clean'" — a
+        disclaimer in the one line a reader looks at for what to do.
+        """
+        root, repo = self._fleet(tmp_path, updated_at=self._long_ago(90))
+        pid = 99
+        monkeypatch.setattr(rf, "_sessions_for", lambda r: [pid])
+        monkeypatch.setattr(rf, "_proc_cwd", lambda p: repo)
+        monkeypatch.setattr(
+            rf,
+            "check_sessions_vs_inputs",
+            lambda r: [
+                rf.Finding(
+                    f"session pid {pid}",
+                    "session-inputs",
+                    "stale",
+                    "tree refreshed",
+                    evidence={"input": "/t/hooks.json", "input_mtime": "2026-12-25T22:58:36Z"},
+                )
+            ],
+        )
+        (f,) = rf.check_halted_sessions(root)
+        assert "Restart" in f.remedy
+        assert "a-agent" in f.remedy, "name WHOSE session to restart"
+        assert "/t/hooks.json" in f.remedy, "name WHICH input went stale"
+        assert "2026-12-25T22:58:36Z" in f.remedy, "and WHEN"
+        assert "could not check" not in f.remedy, "the disclaimer must not be the Fix line"
+
+    def test_the_disclaimer_is_still_the_DEFAULT_for_other_not_checked_cases(self):
+        """Most not-checked cases have no action beyond knowing the check did
+        not run; the disclaimer is right for those and must stay."""
+        f = rf._not_checked("x", "halted", "cannot enumerate processes")
+        assert "could not check" in f.remedy
+
     def test_the_session_is_reported_exactly_once(self, monkeypatch, tmp_path):
         """Not halted AND not-checked — one verdict per session, the rule that
         keeps HALTED and QUIET from naming the same pid twice."""

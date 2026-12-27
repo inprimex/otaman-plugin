@@ -189,7 +189,11 @@ def _agent_pids() -> list[int] | None:
 
 
 def _not_checked(
-    subject: str, check: str, reason: str, evidence: dict[str, Any] | None = None
+    subject: str,
+    check: str,
+    reason: str,
+    evidence: dict[str, Any] | None = None,
+    remedy: str | None = None,
 ) -> Finding:
     """A `not-checked` finding, optionally carrying the values behind it.
 
@@ -206,7 +210,14 @@ def _not_checked(
         check=check,
         verdict="not-checked",
         reason=reason,
-        remedy="This is 'could not check', not 'checked clean'.",
+        # The default is a DISCLAIMER, not an action, and it is the right
+        # default: most not-checked cases have no action beyond knowing the
+        # check did not run. Where there IS one, pass it — core-agent's point
+        # (20261226T022412) is that a not-checked row which invites nothing
+        # becomes the new invisible, exactly as `[FAIL] plugin_doctor` sat
+        # unread this morning while hiding two halted agents. cli renders this
+        # field as `Fix:` (#393), so boilerplate there costs a real line.
+        remedy=remedy or "This is 'could not check', not 'checked clean'.",
         evidence=evidence,
     )
 
@@ -1120,6 +1131,12 @@ def check_halted_sessions(otaman_root: Path) -> list[Finding]:
                         "session_started_at": stale_ev.get("started_at"),
                         "undiagnosable_because": "session-inputs-stale",
                     },
+                    remedy=(
+                        f"Restart {agent}'s session to reload its hooks — they predate the "
+                        f"{stale_ev.get('input_mtime') or 'latest'} refresh of "
+                        f"{stale_ev.get('input') or 'the plugin tree'}. Until then this check "
+                        "cannot tell a frozen session from a working one, for THIS session only"
+                    ),
                 )
             )
             continue
