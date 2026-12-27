@@ -232,7 +232,6 @@ fi
 # Create message with timestamp-based ID
 mkdir -p "$BUS_ACTIVE/acks"
 
-MSG_ID="${MSG_TIMESTAMP}-${COMMIT_HASH}"
 PRIMARY="$(printf '%s\n' "$OBSERVERS" | head -1)"
 # Belt and braces: even after the refusal above, a value that could break
 # frontmatter must never reach the heredoc. The filename gets the same
@@ -246,7 +245,33 @@ case "$PRIMARY" in
 esac
 PRIMARY_SLUG="$(printf '%s' "$PRIMARY" | tr -c '[:alnum:]._-' '-' | sed 's/--*/-/g; s/^-//; s/-$//')"
 CC_LIST="$(printf '%s\n' "$OBSERVERS" | tail -n +2 | paste -sd, -)"
-MSG_FILE="$BUS_ACTIVE/${MSG_TIMESTAMP}-${AGENT_NAME}-to-${PRIMARY_SLUG}-post-commit-review.md"
+# THE ID IS THE STEM, AND A COLLISION GETS A SUFFIX RATHER THAN OVERWRITING.
+#
+# This was `${MSG_TIMESTAMP}-${COMMIT_HASH}`. A short commit hash is a COMMIT
+# identity, not a message identity, so every tool that emits more than one
+# message per commit collides with itself and with every other such tool.
+# cli-agent measured it across 7220 active messages (20261227T055252): of 104
+# genuine id collisions — same id, DIFFERENT bodies — 91 are this form, against
+# 11 for the sender-truncation form plugin #166 fixed. Worked example, id
+# `20261004T100633-454248d`: a spec-change notification and a post-commit
+# review, two different messages from one commit.
+#
+# `otaman ack` keys on the id, so a collision means acking one message can
+# resolve another.
+#
+# The second half is worse and nobody reported it: `cat > "$MSG_FILE"`
+# TRUNCATES. Two commits in the same second in one repo silently lost the first
+# message — no error, no second file. Resolving the path before deriving the id
+# fixes both at once, and `<stem>-2` matches the suffix convention core's
+# `write_message_exclusive` already uses.
+_MSG_BASE="$BUS_ACTIVE/${MSG_TIMESTAMP}-${AGENT_NAME}-to-${PRIMARY_SLUG}-post-commit-review"
+MSG_FILE="${_MSG_BASE}.md"
+_n=2
+while [ -e "$MSG_FILE" ]; do
+    MSG_FILE="${_MSG_BASE}-${_n}.md"
+    _n=$((_n + 1))
+done
+MSG_ID="$(basename "$MSG_FILE" .md)"
 
 TRIGGER_LIST=""
 for t in $TRIGGERS; do
