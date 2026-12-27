@@ -35,19 +35,45 @@ import pytest
 REPO = pathlib.Path(__file__).resolve().parent.parent
 HOOK = REPO / "scripts" / "post-commit-hook.sh"
 
-pytestmark = pytest.mark.skipif(
-    shutil.which("git") is None or shutil.which("bash") is None or sys.platform == "win32",
-    reason=(
-        "the commit hooks are POSIX shell and shell out to POSIX tools; on "
-        "Windows they cannot run at all, so a FAIL here reports a platform "
-        "artifact rather than a defect — the same distinction this repo ships "
-        "in doctor (#153): a check that cannot RUN must not render as a "
-        "definite failure"
-    ),
+#: THE GATE LIVES IN THE HELPERS, not on the module.
+#:
+#: #168 put a `pytestmark` skip on the whole file. That stopped 21 false
+#: Windows failures and also stopped 11 tests that were PASSING there — they
+#: read the shell script's TEXT and never execute it, so they are
+#: platform-independent and were real coverage, traded away by a blanket.
+#:
+#: Gating the capability instead of the file is self-maintaining: a test that
+#: invokes the hook must go through these helpers and is skipped
+#: automatically, while a new source-only assertion runs everywhere without
+#: anyone remembering to exempt it.
+_POSIX_HOOK_REASON = (
+    "the commit hooks are POSIX shell and shell out to POSIX tools; on "
+    "Windows they cannot run at all, so a FAIL here reports a platform "
+    "artifact rather than a defect — the same distinction this repo ships "
+    "in doctor (#153): a check that cannot RUN must not render as a "
+    "definite failure"
 )
 
 
+def _require_git() -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git not on PATH")
+
+
+def _require_posix_hook() -> None:
+    # Platform FIRST, before any `shutil.which`. On a real Windows runner the
+    # order is immaterial, but it matters for anyone reasoning about this
+    # locally: faking `sys.platform = "win32"` on Linux sends `shutil.which`
+    # into `_winapi`, which is None, and the AttributeError that produces looks
+    # like a defect in this gate rather than in the fake. Checking the cheap,
+    # total condition first means the function answers honestly either way.
+    if sys.platform == "win32" or shutil.which("bash") is None:
+        pytest.skip(_POSIX_HOOK_REASON)
+    _require_git()
+
+
 def _tenant(tmp_path: pathlib.Path, platform_yaml: str) -> tuple[pathlib.Path, pathlib.Path]:
+    _require_git()
     """A sandbox otaman root + one repo inside it, with a real commit."""
     root = tmp_path / "otaman-meta"
     (root / ".agents" / "bus" / "active").mkdir(parents=True)
@@ -71,6 +97,7 @@ def _tenant(tmp_path: pathlib.Path, platform_yaml: str) -> tuple[pathlib.Path, p
 
 
 def _run(root: pathlib.Path, repo: pathlib.Path, *, path_extra: str | None = None):
+    _require_posix_hook()
     env = {
         **os.environ,
         "OTAMAN_ROOT": str(root),
