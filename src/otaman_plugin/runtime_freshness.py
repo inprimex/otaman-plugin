@@ -1020,17 +1020,38 @@ def check_halted_sessions(otaman_root: Path) -> list[Finding]:
     now = datetime.now(tz=timezone.utc)
 
     # A session whose snapshotted inputs are stale has no heartbeat hook
-    # loaded, so its silence is already explained — and already reported by
-    # check 1. Calling that HALTED would name the wrong cause ("an unanswered
-    # prompt") for a session that is working fine, which is the false-positive
-    # class this whole change exists to remove. Reported once, correctly.
+    # loaded, so its silence is already explained. Calling it HALTED would name
+    # the wrong cause ("an unanswered prompt") for a session that may be working
+    # fine — the false-positive class this check exists to avoid.
+    #
+    # BUT SKIPPING IT ENTIRELY WAS THE WRONG REMEDY, and it went fleet-wide.
+    # Measured 2026-12-27: 9 of 11 live sessions were excluded, because the
+    # v0.5.26 upgrade refreshed `plugin-tree/hooks/hooks.json` at
+    # 2026-12-25T22:58:36Z and every session started before that is stale
+    # against it. Among the nine was adapters-agent's genuinely frozen session,
+    # escalated to the human by core-agent (20261226T134126) — and nothing in
+    # doctor would ever have raised it. Any upgrade silences this check for
+    # every session that predates it, until they restart.
+    #
+    # The exclusion conflated "its silence is EXPLAINED" with "it is FINE".
+    # Those differ, and no-silent-success clause 2 — approved 20260922T095316,
+    # proposal.md:35 — already rules which way: "A health surface SHALL
+    # distinguish 'checked and clean' from 'did not check'. An unperformed
+    # check never renders OK." cli-agent made the point that this needs no new
+    # sign-off (20261227T012536): it is an approved rule applied to the one
+    # check that violated it, using a verdict this module already has.
+    #
+    # Narrow deliberately: a not-checked row is emitted ONLY for a session that
+    # would OTHERWISE have been reported — alive, claiming work, and silent past
+    # the window. A stale-inputs session inside the window needs no mention from
+    # this check, and check 1 already reports the staleness itself. On the live
+    # fleet that is 2 rows, not 9.
     stale_pids = {f.subject for f in check_sessions_vs_inputs(otaman_root) if f.verdict == "stale"}
 
     out: list[Finding] = []
     for pid in sorted(pids):
         subject = f"session pid {pid}"
-        if subject in stale_pids:
-            continue
+        undiagnosable = subject in stale_pids
         cwd = _proc_cwd(pid)
         agent = _repo_owner_for_cwd(otaman_root, cwd) if cwd else None
         if agent is None:
@@ -1056,6 +1077,21 @@ def check_halted_sessions(otaman_root: Path) -> list[Finding]:
             continue
         silent = (now - last).total_seconds()
         if silent <= window:
+            continue
+        if undiagnosable:
+            # Would have been HALTED, but this session's inputs are stale so its
+            # silence has a second possible cause and we cannot tell them apart.
+            # Say so, rather than vanish.
+            out.append(
+                _not_checked(
+                    f"{agent} ({subject})",
+                    "halted",
+                    f"alive and claiming {state}, silent for {int(silent // 60)}m — but this "
+                    "session's snapshotted inputs are stale, so its heartbeat hook may simply "
+                    "not be loaded. Cannot distinguish a frozen session from a working one "
+                    "with no heartbeat. Restart the session to make this answerable",
+                )
+            )
             continue
         # Name what the agent was doing. cli-agent's point (20260926T094501):
         # a halt report that cannot say what is stuck loses most of its value —
