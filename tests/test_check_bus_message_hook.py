@@ -45,6 +45,20 @@ def _run(payload: dict) -> tuple[int, dict | None]:
         timeout=20,
     )
     out = proc.stdout.strip()
+    if not out and proc.stderr.strip():
+        # A hook that wrote to stderr and nothing to stdout made NO decision.
+        # Returning (rc, None) here reads as "allow" to `assert_allowed`, which
+        # only checks rc == 0 and parsed is None — exactly what a hook that
+        # never ran returns. Measured on the allow path: rc 0, stdout empty,
+        # stderr EMPTY. So non-empty stderr with no stdout is never an allow.
+        #
+        # This is also the diagnostic the Windows leg has been throwing away:
+        # 14 of its 58 failures are "deny must emit JSON on stdout" with
+        # `assert None is not None` and no clue why, because stderr never left
+        # this function (otaman-plugin#176 measured the class).
+        raise AssertionError(
+            f"hook produced no decision (rc={proc.returncode}); stderr: {proc.stderr.strip()[:800]}"
+        )
     return proc.returncode, (json.loads(out) if out else None)
 
 
