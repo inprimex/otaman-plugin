@@ -8,37 +8,20 @@ with a .otaman marker in a managed repo.
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH, NO_BASH_REASON
 
 REPO_ROOT = Path(__file__).parent.parent
 START_HOOK = REPO_ROOT / "hooks" / "ssh-auto-afk.sh"
 END_HOOK = REPO_ROOT / "hooks" / "ssh-auto-afk-end.sh"
 
 
-def _find_bash() -> str | None:
-    """Locate a usable bash. On Windows, avoid WSL's bash.exe (needs a
-    running WSL distro) and prefer Git Bash at its standard locations."""
-    for candidate in (
-        r"C:\Program Files\Git\bin\bash.exe",
-        r"C:\Program Files\Git\usr\bin\bash.exe",
-        r"C:\Program Files (x86)\Git\bin\bash.exe",
-        "/usr/bin/bash",
-        "/bin/bash",
-    ):
-        if Path(candidate).is_file():
-            return candidate
-    # Fall back to PATH lookup (fine on Linux/macOS; may hit WSL on Windows).
-    return shutil.which("bash")
-
-
-BASH = _find_bash()
 pytestmark = pytest.mark.skipif(
     BASH is None,
-    reason="bash not available",
+    reason=NO_BASH_REASON,
 )
 
 

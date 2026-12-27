@@ -27,6 +27,8 @@ import json
 import subprocess
 from pathlib import Path
 
+from posix_shell import BASH
+
 from otaman_plugin.hook_contract import (
     CONSUMERS,
     NON_DISCRIMINATING_FIELDS,
@@ -43,7 +45,7 @@ GUARD = REPO / "scripts" / "check-destructive-op.sh"
 
 def _run_guard(payload: str, cwd: Path) -> dict | None:
     proc = subprocess.run(
-        ["bash", str(GUARD)],
+        [BASH, str(GUARD)],
         input=payload,
         capture_output=True,
         text=True,

@@ -3,32 +3,18 @@
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 import time
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH, NO_BASH_REASON
 
 REPO_ROOT = Path(__file__).parent.parent
 HOOK = REPO_ROOT / "hooks" / "user-activity.sh"
 
 
-def _find_bash() -> str | None:
-    for candidate in (
-        r"C:\Program Files\Git\bin\bash.exe",
-        r"C:\Program Files\Git\usr\bin\bash.exe",
-        r"C:\Program Files (x86)\Git\bin\bash.exe",
-        "/usr/bin/bash",
-        "/bin/bash",
-    ):
-        if Path(candidate).is_file():
-            return candidate
-    return shutil.which("bash")
-
-
-BASH = _find_bash()
-pytestmark = pytest.mark.skipif(BASH is None, reason="bash not available")
+pytestmark = pytest.mark.skipif(BASH is None, reason=NO_BASH_REASON)
 
 
 @pytest.fixture

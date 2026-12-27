@@ -25,6 +25,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "scripts" / "check-ownership.sh"
@@ -78,7 +79,7 @@ def _commit_attempt(meta, otaman_bin: str | None = None) -> dict | None:
     env["PATH"] = f"{Path(sys.executable).parent}:{env['PATH']}"
     env["PYTHONPATH"] = str(REPO / "src")
     proc = subprocess.run(
-        ["bash", str(HOOK)],
+        [BASH, str(HOOK)],
         input=payload,
         capture_output=True,
         text=True,
@@ -217,7 +218,7 @@ class TestOrdinaryWorkIsUnaffected:
         meta["git"]("add", "platform.yaml")
         payload = json.dumps({"tool_name": "Bash", "command": "git status"})
         proc = subprocess.run(
-            ["bash", str(HOOK)],
+            [BASH, str(HOOK)],
             input=payload,
             capture_output=True,
             text=True,

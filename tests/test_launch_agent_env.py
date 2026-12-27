@@ -22,12 +22,13 @@ import sys
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
 BASH_LAUNCHER = REPO / "scripts" / "launch-agents.sh"
 PS1_LAUNCHER = REPO / "scripts" / "launch-agents.ps1"
 
-HAVE_BASH = shutil.which("bash") is not None
+HAVE_BASH = BASH is not None
 HAVE_PYTHON3 = shutil.which("python3") is not None
 
 pytestmark = pytest.mark.skipif(not HAVE_BASH, reason="bash not on PATH")
@@ -125,7 +126,7 @@ esac
 def _run_launcher(root: Path, bindir: Path, *extra_args: str):
     env = {"PATH": str(bindir), "HOME": str(root.parent)}
     return subprocess.run(
-        [shutil.which("bash"), str(BASH_LAUNCHER), *extra_args],
+        [BASH, str(BASH_LAUNCHER), *extra_args],
         cwd=str(root),
         capture_output=True,
         text=True,

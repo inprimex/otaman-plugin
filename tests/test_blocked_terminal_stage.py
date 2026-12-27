@@ -29,6 +29,7 @@ from pathlib import Path
 
 import pytest
 from otaman_core.tracker_resolution import TRACKER_BACKLINK_FIELD
+from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "scripts" / "check-blocked.sh"
@@ -146,7 +147,7 @@ def run_hook(project, stub_bin) -> tuple[int, dict | None]:
         }
     )
     proc = subprocess.run(
-        ["bash", str(HOOK)],
+        [BASH, str(HOOK)],
         input=payload,
         capture_output=True,
         text=True,

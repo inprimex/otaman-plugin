@@ -21,11 +21,12 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "hooks" / "acting-human-boot.sh"
 
-HAVE_BASH = shutil.which("bash") is not None
+HAVE_BASH = BASH is not None
 HAVE_PYTHON3 = shutil.which("python3") is not None
 
 pytestmark = [
@@ -63,7 +64,7 @@ def _run_hook(root: Path, env_file: Path) -> subprocess.CompletedProcess:
     # not the raw ambient dev-session environment.
     env = {**os.environ, "CLAUDE_ENV_FILE": str(env_file)}
     return subprocess.run(
-        ["bash", str(HOOK)],
+        [BASH, str(HOOK)],
         cwd=str(root),
         capture_output=True,
         text=True,

@@ -18,11 +18,12 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "scripts" / "check-branch.sh"
 
-HAVE_BASH = shutil.which("bash") is not None
+HAVE_BASH = BASH is not None
 HAVE_GIT = shutil.which("git") is not None
 
 pytestmark = pytest.mark.skipif(not (HAVE_BASH and HAVE_GIT), reason="bash/git not on PATH")
@@ -43,7 +44,7 @@ def _make_repo(tmp_path: Path, branch: str) -> Path:
 
 def _run_hook(repo: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["bash", str(HOOK)],
+        [BASH, str(HOOK)],
         cwd=repo,
         capture_output=True,
         text=True,

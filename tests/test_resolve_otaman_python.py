@@ -25,6 +25,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from posix_shell import BASH
+
 REPO = Path(__file__).resolve().parent.parent
 RESOLVE = REPO / "scripts" / "_resolve.sh"
 
@@ -32,7 +34,7 @@ RESOLVE = REPO / "scripts" / "_resolve.sh"
 def _resolve(plugin_root: str, module: str = "", env: dict | None = None) -> tuple[int, str]:
     arg = f'"{plugin_root}" {module}'.strip()
     proc = subprocess.run(
-        ["bash", "-c", f'source "{RESOLVE}"; resolve_otaman_python {arg}'],
+        [BASH, "-c", f'source "{RESOLVE}"; resolve_otaman_python {arg}'],
         capture_output=True,
         text=True,
         timeout=60,

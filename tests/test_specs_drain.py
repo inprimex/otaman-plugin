@@ -22,6 +22,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH
 
 from otaman_plugin import specs_drain as sd
 
@@ -237,7 +238,7 @@ class TestHookWiring:
     def test_hook_script_exists_and_parses(self):
         hook = REPO / "hooks" / "session-start-specs-drain.sh"
         assert hook.is_file()
-        rc = subprocess.run(["bash", "-n", str(hook)], capture_output=True)
+        rc = subprocess.run([BASH, "-n", str(hook)], capture_output=True)
         assert rc.returncode == 0, rc.stderr.decode()
 
     def test_hook_never_blocks_a_session(self):

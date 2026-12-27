@@ -21,19 +21,19 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import time
 from pathlib import Path
 
 import pytest
 import yaml
+from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "hooks" / "status-heartbeat.sh"
 HOOKS_JSON = REPO / "hooks" / "hooks.json"
 
-HAVE_BASH = shutil.which("bash") is not None
+HAVE_BASH = BASH is not None
 
 pytestmark = pytest.mark.skipif(not HAVE_BASH, reason="bash not on PATH")
 
@@ -115,7 +115,7 @@ def _run_hook(repo: Path, *, interval: str | None = None, env_extra: dict | None
     if env_extra:
         env.update(env_extra)
     return subprocess.run(
-        ["bash", str(HOOK)],
+        [BASH, str(HOOK)],
         cwd=str(repo),
         input=json.dumps({"cwd": str(repo)}),
         capture_output=True,
@@ -271,7 +271,7 @@ class TestNeverBlocksOrSpeaks:
         orphan = tmp_path / "orphan"
         orphan.mkdir()
         r = subprocess.run(
-            ["bash", str(HOOK)],
+            [BASH, str(HOOK)],
             cwd=str(orphan),
             input=json.dumps({"cwd": str(orphan)}),
             capture_output=True,

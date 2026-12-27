@@ -22,6 +22,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "scripts" / "check-destructive-op.sh"
@@ -61,7 +62,7 @@ def run_bash(
         body["agent_type"] = agent_type
     payload = json.dumps(body)
     proc = subprocess.run(
-        ["bash", str(HOOK)],
+        [BASH, str(HOOK)],
         input=payload,
         capture_output=True,
         text=True,
@@ -93,7 +94,7 @@ class TestNonBashOrIrrelevant:
     def test_non_bash_tool_allowed(self, git_repo):
         payload = json.dumps({"tool_name": "Edit", "tool_input": {"file_path": "x.py"}})
         proc = subprocess.run(
-            ["bash", str(HOOK)],
+            [BASH, str(HOOK)],
             input=payload,
             capture_output=True,
             text=True,
@@ -164,7 +165,7 @@ class TestPublishMergeClassAlwaysConfirms:
             }
         )
         proc = subprocess.run(
-            ["bash", str(HOOK)],
+            [BASH, str(HOOK)],
             input=payload,
             capture_output=True,
             text=True,

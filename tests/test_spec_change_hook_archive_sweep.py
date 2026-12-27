@@ -25,12 +25,13 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "scripts" / "spec-change-hook.sh"
 WORKSPACE_VENV_BIN = REPO.parent / ".venv" / "bin"
 
-HAVE_BASH = shutil.which("bash") is not None
+HAVE_BASH = BASH is not None
 HAVE_GIT = shutil.which("git") is not None
 HAVE_WORKSPACE_PYTHON = (WORKSPACE_VENV_BIN / "python3").exists()
 
@@ -75,7 +76,7 @@ def _run_hook_via_archive_commit(otaman_root: Path, specs_repo: Path, change_nam
     env["OTAMAN_ROOT"] = str(otaman_root)
     env["PATH"] = f"{WORKSPACE_VENV_BIN}:{env.get('PATH', '')}"
     result = subprocess.run(
-        ["bash", str(HOOK)],
+        [BASH, str(HOOK)],
         cwd=specs_repo,
         capture_output=True,
         text=True,
@@ -139,7 +140,7 @@ class TestArchiveSweepWiredIntoHook:
         env["OTAMAN_ROOT"] = str(otaman_root)
         env["PATH"] = f"{WORKSPACE_VENV_BIN}:{env.get('PATH', '')}"
         result = subprocess.run(
-            ["bash", str(HOOK)], cwd=specs_repo, capture_output=True, text=True, env=env
+            [BASH, str(HOOK)], cwd=specs_repo, capture_output=True, text=True, env=env
         )
         assert result.returncode == 0, result.stderr
         assert blocked_file.read_text(encoding="utf-8") == before

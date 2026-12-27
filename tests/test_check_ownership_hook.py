@@ -27,6 +27,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "scripts" / "check-ownership.sh"
@@ -84,7 +85,7 @@ def _run(project, payload: str, path=None) -> tuple[int, dict | None]:
     root = project["root"]
     env_path = f"{path}:/usr/bin:/bin" if path else "/usr/bin:/bin"
     proc = subprocess.run(
-        ["bash", str(HOOK)],
+        [BASH, str(HOOK)],
         input=payload,
         capture_output=True,
         text=True,
@@ -213,7 +214,7 @@ class TestF013EnforcementIdentity:
             }
         )
         proc = subprocess.run(
-            ["bash", str(HOOK)],
+            [BASH, str(HOOK)],
             input=payload,
             capture_output=True,
             text=True,

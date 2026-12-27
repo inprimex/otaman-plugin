@@ -37,17 +37,17 @@ trusts a null result.
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import time
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "hooks" / "status-heartbeat.sh"
 
-HAVE_BASH = shutil.which("bash") is not None
+HAVE_BASH = BASH is not None
 pytestmark = pytest.mark.skipif(not HAVE_BASH, reason="bash not on PATH")
 
 # Compresses the hook's 300s production throttle so a test can cross it.
@@ -113,7 +113,7 @@ def _fire(hook: Path, repo: Path, home: Path) -> subprocess.CompletedProcess:
     env.pop("OTAMAN_ROOT", None)
     env.pop("MAESTRO_ROOT", None)
     return subprocess.run(
-        ["bash", str(hook)],
+        [BASH, str(hook)],
         input=f'{{"cwd": "{repo}", "tool_name": "Bash"}}',
         cwd=repo,
         capture_output=True,

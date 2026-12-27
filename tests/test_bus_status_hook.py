@@ -17,6 +17,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from posix_shell import BASH
+
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "scripts" / "bus-status-hook.sh"
 
@@ -36,7 +38,7 @@ def _run_hook(root: Path, timeout: float = 10) -> tuple[dict | None, float]:
     payload = json.dumps({"cwd": str(root)})
     start = time.monotonic()
     proc = subprocess.run(
-        ["bash", str(HOOK)],
+        [BASH, str(HOOK)],
         input=payload,
         capture_output=True,
         text=True,
@@ -159,7 +161,7 @@ class TestBusStatusHookCorrectness:
         )
         payload = json.dumps({"cwd": str(tmp_path)})
         proc = subprocess.run(
-            ["bash", str(HOOK)], input=payload, capture_output=True, text=True, timeout=10
+            [BASH, str(HOOK)], input=payload, capture_output=True, text=True, timeout=10
         )
         assert proc.returncode == 0
         assert "syntax error" not in proc.stderr

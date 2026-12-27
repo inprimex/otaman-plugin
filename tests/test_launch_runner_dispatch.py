@@ -29,6 +29,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
 BASH_LAUNCHER = REPO / "scripts" / "launch-agents.sh"
@@ -295,7 +296,7 @@ runner_spawn_one 127.0.0.1 {port} test-token \
     plugin-agent otaman-plugin /tmp/project myaccount alice
 """
     result = subprocess.run(
-        ["bash", "-c", script],
+        [BASH, "-c", script],
         capture_output=True,
         text=True,
         timeout=15,
@@ -330,7 +331,7 @@ runner_spawn_one 127.0.0.1 {port} test-token \
     plugin-agent otaman-plugin /tmp/project '' bob
 """
     result = subprocess.run(
-        ["bash", "-c", script],
+        [BASH, "-c", script],
         capture_output=True,
         text=True,
         timeout=15,
@@ -354,7 +355,7 @@ runner_spawn_one 127.0.0.1 1 test-token \
     plugin-agent otaman-plugin /tmp/project '' alice
 """
     result = subprocess.run(
-        ["bash", "-c", script],
+        [BASH, "-c", script],
         capture_output=True,
         text=True,
         timeout=15,
