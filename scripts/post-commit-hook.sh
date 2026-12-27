@@ -256,8 +256,19 @@ CC_LIST="$(printf '%s\n' "$OBSERVERS" | tail -n +2 | paste -sd, -)"
 # `20261004T100633-454248d`: a spec-change notification and a post-commit
 # review, two different messages from one commit.
 #
-# `otaman ack` keys on the id, so a collision means acking one message can
-# resolve another.
+# WHAT THE COLLISION ACTUALLY COSTS — corrected 2026-12-27. This said "`otaman
+# ack` keys on the id, so a collision means acking one message can resolve
+# another". That is FALSE and it was mine: `bus_messaging.py:953` writes
+# `acks_dir / f"{msg_file.stem}.{agent}.ack"` — the FILE's stem, not the
+# frontmatter id — so each copy gets its own sidecar and acking one never
+# touches another. cli-agent verified it with a replica of the live pair
+# (20261227T072047); acknowledgement was never broken.
+#
+# The real cost is id-based LOOKUP and audit: two distinct messages claiming one
+# identity. `otaman read <id>` then refuses or resolves arbitrarily —
+# runner-agent hit exactly that, `otaman read 20261002T184631-deploy-a` matching
+# four files — and the confirmation ledger keys on "filename stem OR frontmatter
+# id", so the id half of that lookup stops being unique.
 #
 # The second half is worse and nobody reported it: `cat > "$MSG_FILE"`
 # TRUNCATES. Two commits in the same second in one repo silently lost the first

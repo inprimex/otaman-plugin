@@ -10,7 +10,9 @@ THE DEFECT, measured by cli-agent across this program's 7220 active messages
 
 `bus_server` wrote `id: {ts}-{agent[:8]}` — second-resolution AND truncated to
 eight characters of the sender — so two messages from one agent in one second
-shared an id. `otaman ack` keys on the id, so acking one could resolve another.
+shared an id. (CORRECTED 2026-12-27: this said `otaman ack` keys on the id so
+acking one could resolve another — false; the sidecar is keyed on the FILE's
+stem. The real cost is id-based lookup and audit.)
 
 cli fixed their own writer in B2 (`bus_messaging.py:462`) and this was the last
 one still emitting the old form, while its own docstring claims the two paths
@@ -75,8 +77,9 @@ class TestIdEqualsStem:
             assert frontmatter(f)["id"] == f.stem, f"{f.name} carries another file's id"
 
     def test_the_ids_are_DISTINCT_across_copies(self, workspace):
-        """The collision this fixes: one id across several files means `ack`,
-        which keys on the id, cannot tell them apart."""
+        """The collision this fixes: one id across several files means any
+        id-based LOOKUP cannot tell them apart. (Not `ack` — that keys on the
+        file's stem; corrected 2026-12-27.)"""
         otaman_send.fn(
             cwd=str(workspace["repo"]),
             to="human",
