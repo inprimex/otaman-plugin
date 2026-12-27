@@ -7,17 +7,43 @@ updates:
     open-pull-requests-limit: 5
     labels: ["dependencies"]
     ignore:
-      # fastmcp 3 removed the `tool.fn` accessor, which this repo uses at 62
-      # call sites across the MCP server tests and documents as the convention
-      # in CLAUDE.md. A major bump does not fail loudly — it fails every one of
-      # those tests — so it must arrive as a deliberate migration (port the
-      # convention, re-verify both stdio servers), never as a dependency PR.
+      # fastmcp 3 removed the `tool.fn` accessor, which this repo uses at 74
+      # call sites across 9 MCP server test files (re-measured 2026-12-27; the
+      # previous comment said 62 and the suite has grown since). A major bump
+      # does not fail loudly — it fails every one of those tests — so it must
+      # arrive as a deliberate migration, never as a dependency PR.
       #
-      # Closed twice already as #33 and #87; without this rule dependabot
-      # re-raises it weekly, and each recurrence is a chance someone merges it.
-      # Minor and patch updates inside 2.x still flow.
+      # THE PREVIOUS RULE DID NOT WORK AND ITS COMMENT CLAIMED IT DID. It said
+      # `update-types: ["version-update:semver-major"]` and asserted that
+      # without it "dependabot re-raises it weekly". Dependabot raised the same
+      # PR three times anyway — #33, #87 and #135, byte-identical titles
+      # ("update fastmcp requirement from <3,>=2 to >=2,<5") on the identical
+      # branch `dependabot/pip/fastmcp-gte-2-and-lt-5` — because a REQUIREMENT
+      # update on a constraint is classified separately from a semver VERSION
+      # update, so that filter never applied. #135 then sat open 2.5 months.
+      #
+      # `versions:` is unambiguous: it ignores any update that would allow the
+      # named range, whatever dependabot calls the update. Minor and patch
+      # inside 2.x still flow.
       - dependency-name: "fastmcp"
-        update-types: ["version-update:semver-major"]
+        versions: [">=3"]
+
+      # ruff is pinned in FLEET LOCKSTEP, not per repo. otaman-core pins
+      # ruff==0.16.9 and the workspace resolves every sibling together, so a
+      # bump here cannot install at all:
+      #
+      #   Because otaman-core:dev depends on ruff==0.16.9 and otaman-plugin:dev
+      #   depends on ruff==0.17.8 ... incompatible
+      #
+      # That is the real CI failure on #170 — resolution, before any lint rule
+      # is reached. #148 moved the pin into `[dependency-groups] dev` and made
+      # CI derive it so there is one number per fleet (spec-agent
+      # 20261006T190653). Moving it needs core and plugin in the same release,
+      # which is a coordinated change and cannot arrive as a dependency PR.
+      #
+      # otaman-core has the mirror PR open right now, so this recurs in both
+      # repos until both ignore it.
+      - dependency-name: "ruff"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
