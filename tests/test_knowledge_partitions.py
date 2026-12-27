@@ -26,7 +26,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from posix_shell import BASH
+from posix_shell import BASH, NO_BASH_REASON
 
 from otaman_plugin.generate_agent_config import (
     KNOWLEDGE_INDEX_LINE_BUDGET,
@@ -182,7 +182,7 @@ class TestHelper:
 HAVE_BASH = BASH is not None
 
 
-@pytest.mark.skipif(not HAVE_BASH, reason="bash not on PATH")
+@pytest.mark.skipif(not HAVE_BASH, reason=NO_BASH_REASON)
 class TestOwnershipHookGuardsPartitionWrites:
     """`.agents/` is otherwise open to every agent — knowledge entries are the
     exception, and until now nothing enforced it."""

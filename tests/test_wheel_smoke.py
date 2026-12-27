@@ -21,6 +21,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from posix_shell import bash_or_skip
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CORE_ROOT = REPO_ROOT.parent / "otaman-core"
@@ -169,7 +170,7 @@ def test_find_maestro_root_is_defined_for_a_wheel_installed_hook(fresh_venv_pyth
 
     probe = subprocess.run(
         [
-            "bash",
+            bash_or_skip(),
             "-c",
             f'source "{resolve_sh}" && declare -F find_maestro_root >/dev/null && echo DEFINED',
         ],

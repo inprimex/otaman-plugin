@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from posix_shell import BASH
+from posix_shell import BASH, NO_BASH_REASON
 
 REPO = Path(__file__).parent.parent
 BASH_LAUNCHER = REPO / "scripts" / "launch-agents.sh"
@@ -31,7 +31,7 @@ PS1_LAUNCHER = REPO / "scripts" / "launch-agents.ps1"
 HAVE_BASH = BASH is not None
 HAVE_PYTHON3 = shutil.which("python3") is not None
 
-pytestmark = pytest.mark.skipif(not HAVE_BASH, reason="bash not on PATH")
+pytestmark = pytest.mark.skipif(not HAVE_BASH, reason=NO_BASH_REASON)
 
 _COREUTILS = (
     "bash",

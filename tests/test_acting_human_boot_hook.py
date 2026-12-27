@@ -21,7 +21,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from posix_shell import BASH
+from posix_shell import BASH, NO_BASH_REASON
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "hooks" / "acting-human-boot.sh"
@@ -30,7 +30,7 @@ HAVE_BASH = BASH is not None
 HAVE_PYTHON3 = shutil.which("python3") is not None
 
 pytestmark = [
-    pytest.mark.skipif(not HAVE_BASH, reason="bash not on PATH"),
+    pytest.mark.skipif(not HAVE_BASH, reason=NO_BASH_REASON),
     pytest.mark.skipif(not HAVE_PYTHON3, reason="python3 not on PATH"),
 ]
 

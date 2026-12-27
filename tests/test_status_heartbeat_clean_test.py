@@ -42,13 +42,13 @@ import time
 from pathlib import Path
 
 import pytest
-from posix_shell import BASH
+from posix_shell import BASH, NO_BASH_REASON
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "hooks" / "status-heartbeat.sh"
 
 HAVE_BASH = BASH is not None
-pytestmark = pytest.mark.skipif(not HAVE_BASH, reason="bash not on PATH")
+pytestmark = pytest.mark.skipif(not HAVE_BASH, reason=NO_BASH_REASON)
 
 # Compresses the hook's 300s production throttle so a test can cross it.
 # The interval is the only thing scaled — the code path taken is identical.

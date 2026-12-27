@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from posix_shell import BASH
+from posix_shell import BASH, NO_BASH_REASON
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "hooks" / "status-heartbeat.sh"
@@ -35,7 +35,7 @@ HOOKS_JSON = REPO / "hooks" / "hooks.json"
 
 HAVE_BASH = BASH is not None
 
-pytestmark = pytest.mark.skipif(not HAVE_BASH, reason="bash not on PATH")
+pytestmark = pytest.mark.skipif(not HAVE_BASH, reason=NO_BASH_REASON)
 
 
 @pytest.fixture(autouse=True)

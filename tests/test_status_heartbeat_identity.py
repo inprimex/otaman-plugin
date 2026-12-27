@@ -38,13 +38,13 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from posix_shell import BASH
+from posix_shell import BASH, NO_BASH_REASON
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "hooks" / "status-heartbeat.sh"
 RESOLVE = REPO / "scripts" / "_resolve.sh"
 
-pytestmark = pytest.mark.skipif(BASH is None, reason="bash not on PATH")
+pytestmark = pytest.mark.skipif(BASH is None, reason=NO_BASH_REASON)
 
 SINCE = "2026-09-22T22:28:23Z"
 BASELINE = "2026-09-22T22:28:24Z"
@@ -205,7 +205,7 @@ class TestResolveShMarkerAgentField:
         _, repo = _fleet(tmp_path, marker_agent_first=True)
         r = subprocess.run(
             [
-                "bash",
+                BASH,
                 "-c",
                 f'source "{RESOLVE}"; _parse_marker_field "{repo}/.otaman" maestro_root',
             ],
