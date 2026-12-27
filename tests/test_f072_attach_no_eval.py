@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
 BASH_LAUNCHER = REPO / "scripts" / "launch-agents.sh"
@@ -61,7 +62,7 @@ PATH="/usr/bin:/bin:$PATH"
 eval "$(awk '/^runner_spawn_one\\(\\)/,/^}}$/' {BASH_LAUNCHER})"
 runner_spawn_one 127.0.0.1 {port} test-token plugin-agent otaman-plugin /tmp/project '' bob
 """
-    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=15)
+    return subprocess.run([BASH, "-c", script], capture_output=True, text=True, timeout=15)
 
 
 # ---------------------------------------------------------------------------

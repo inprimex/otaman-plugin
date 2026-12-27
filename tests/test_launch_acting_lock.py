@@ -36,15 +36,16 @@ import sys
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH, NO_BASH_REASON
 
 REPO = Path(__file__).parent.parent
 BASH_LAUNCHER = REPO / "scripts" / "launch-agents.sh"
 
-HAVE_BASH = shutil.which("bash") is not None
+HAVE_BASH = BASH is not None
 HAVE_TMUX = shutil.which("tmux") is not None
 HAVE_PYTHON3 = shutil.which("python3") is not None
 
-pytestmark = pytest.mark.skipif(not HAVE_BASH, reason="bash not on PATH")
+pytestmark = pytest.mark.skipif(not HAVE_BASH, reason=NO_BASH_REASON)
 
 
 # ---------------------------------------------------------------------------
@@ -192,7 +193,7 @@ def _run_launcher(root: Path, bindir: Path, *extra_args: str, force_no_tty: bool
         # Strip OTAMAN_ROOT/etc so find_maestro_root uses the marker in `root`.
     }
     return subprocess.run(
-        [shutil.which("bash"), str(BASH_LAUNCHER), *extra_args],
+        [BASH, str(BASH_LAUNCHER), *extra_args],
         cwd=str(root),
         capture_output=True,
         text=True,
@@ -385,7 +386,7 @@ exit 0
             env = {"PATH": path, "HOME": str(root.parent), "TMUX": "fake"}
             # TMUX set -> launcher uses switch-client (no blocking attach).
             r = subprocess.run(
-                ["bash", str(BASH_LAUNCHER)],
+                [BASH, str(BASH_LAUNCHER)],
                 cwd=str(root),
                 capture_output=True,
                 text=True,
@@ -454,7 +455,7 @@ exit 0
             path = os.pathsep.join([str(bindir), "/usr/bin", "/bin", *real_bins])
             env = {"PATH": path, "HOME": str(root.parent)}
             r = subprocess.run(
-                ["bash", str(BASH_LAUNCHER), "--background"],
+                [BASH, str(BASH_LAUNCHER), "--background"],
                 cwd=str(root),
                 capture_output=True,
                 text=True,

@@ -37,18 +37,18 @@ trusts a null result.
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import time
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH, NO_BASH_REASON
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "hooks" / "status-heartbeat.sh"
 
-HAVE_BASH = shutil.which("bash") is not None
-pytestmark = pytest.mark.skipif(not HAVE_BASH, reason="bash not on PATH")
+HAVE_BASH = BASH is not None
+pytestmark = pytest.mark.skipif(not HAVE_BASH, reason=NO_BASH_REASON)
 
 # Compresses the hook's 300s production throttle so a test can cross it.
 # The interval is the only thing scaled — the code path taken is identical.
@@ -113,7 +113,7 @@ def _fire(hook: Path, repo: Path, home: Path) -> subprocess.CompletedProcess:
     env.pop("OTAMAN_ROOT", None)
     env.pop("MAESTRO_ROOT", None)
     return subprocess.run(
-        ["bash", str(hook)],
+        [BASH, str(hook)],
         input=f'{{"cwd": "{repo}", "tool_name": "Bash"}}',
         cwd=repo,
         capture_output=True,

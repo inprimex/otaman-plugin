@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32",
@@ -35,7 +36,7 @@ def _run_rotate(
     helper_posix = LOG_SH.as_posix()
     script = f'set -e; source "{helper_posix}"; rotate_log "{log_posix}" {args}'
     return subprocess.run(
-        ["bash", "-c", script],
+        [BASH, "-c", script],
         capture_output=True,
         text=True,
         env={**os.environ, **(env or {})},

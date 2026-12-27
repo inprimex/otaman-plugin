@@ -31,11 +31,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "scripts" / "spec-change-hook.sh"
 
-HAVE_BASH = shutil.which("bash") is not None
+HAVE_BASH = BASH is not None
 HAVE_GIT = shutil.which("git") is not None
 
 pytestmark = pytest.mark.skipif(not (HAVE_BASH and HAVE_GIT), reason="bash/git not on PATH")
@@ -89,7 +90,7 @@ def _run_hook(specs: Path, home: Path) -> subprocess.CompletedProcess:
     env.pop("OTAMAN_ROOT", None)
     env.pop("MAESTRO_ROOT", None)
     return subprocess.run(
-        ["bash", str(HOOK)], cwd=specs, capture_output=True, text=True, timeout=60, env=env
+        [BASH, str(HOOK)], cwd=specs, capture_output=True, text=True, timeout=60, env=env
     )
 
 
@@ -164,7 +165,7 @@ class TestBrokenInstallSpeaks:
         env.pop("OTAMAN_ROOT", None)
         env.pop("MAESTRO_ROOT", None)
         r = subprocess.run(
-            ["bash", str(lone / "spec-change-hook.sh")],
+            [BASH, str(lone / "spec-change-hook.sh")],
             cwd=specs,
             capture_output=True,
             text=True,
@@ -234,7 +235,7 @@ class TestTheNoticeSaysWhyNotAStaticClaim:
         _commit_tasks(specs, ["otaman-prog-cli-agent"])  # repo is prog-cli, not prog-cli-agent
         env = self._home_with_reachable_cli(tmp_path)
         subprocess.run(
-            ["bash", str(HOOK)], cwd=specs, capture_output=True, text=True, timeout=60, env=env
+            [BASH, str(HOOK)], cwd=specs, capture_output=True, text=True, timeout=60, env=env
         )
         body = _spec_change_body(meta)
         assert "Why these recipients" in body, "the python branch did not run"
@@ -258,7 +259,7 @@ class TestTheNoticeSaysWhyNotAStaticClaim:
         _commit_tasks(specs, ["otaman-prog-cli"])  # resolves to a real owner
         env = self._home_with_reachable_cli(tmp_path)
         subprocess.run(
-            ["bash", str(HOOK)], cwd=specs, capture_output=True, text=True, timeout=60, env=env
+            [BASH, str(HOOK)], cwd=specs, capture_output=True, text=True, timeout=60, env=env
         )
         body = _spec_change_body(meta)
         assert "cli-agent" in _spec_change_to_line(meta), "owners did not resolve"

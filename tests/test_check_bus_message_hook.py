@@ -23,6 +23,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
 HOOK = REPO / "hooks" / "check-bus-message.sh"
@@ -37,7 +38,7 @@ def project(tmp_path):
 
 def _run(payload: dict) -> tuple[int, dict | None]:
     proc = subprocess.run(
-        ["bash", str(HOOK)],
+        [BASH, str(HOOK)],
         input=json.dumps(payload),
         capture_output=True,
         text=True,

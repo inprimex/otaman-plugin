@@ -31,6 +31,7 @@ import subprocess
 import sys
 
 import pytest
+from posix_shell import BASH
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 HOOK = REPO / "scripts" / "post-commit-hook.sh"
@@ -67,7 +68,7 @@ def _require_posix_hook() -> None:
     # into `_winapi`, which is None, and the AttributeError that produces looks
     # like a defect in this gate rather than in the fake. Checking the cheap,
     # total condition first means the function answers honestly either way.
-    if sys.platform == "win32" or shutil.which("bash") is None:
+    if sys.platform == "win32" or BASH is None:
         pytest.skip(_POSIX_HOOK_REASON)
     _require_git()
 
@@ -106,7 +107,7 @@ def _run(root: pathlib.Path, repo: pathlib.Path, *, path_extra: str | None = Non
     }
     if path_extra is not None:
         env["PATH"] = path_extra
-    return subprocess.run(["bash", str(HOOK)], cwd=repo, capture_output=True, text=True, env=env)
+    return subprocess.run([BASH, str(HOOK)], cwd=repo, capture_output=True, text=True, env=env)
 
 
 def _messages(root: pathlib.Path) -> list[pathlib.Path]:
