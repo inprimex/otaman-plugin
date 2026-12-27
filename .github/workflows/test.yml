@@ -94,9 +94,26 @@ jobs:
     # tests parsed the notice as output. tests/posix_shell.py now probes for a
     # bash that can RUN A SCRIPT instead of asking PATH whether one exists.
     #
-    # The residual 58 are a different story: mostly Git-bash MSYS path
-    # translation turning /c/Users/... into \c\Users\..., so scripts cannot
-    # find files they just created. Not addressed here.
+    # The residual 58 are NOT one story, and the first version of this comment
+    # got that wrong: it said "mostly Git-bash MSYS path translation", counted
+    # from 33 raw FileNotFoundError occurrences in the log rather than from
+    # distinct failures. Re-measured per failure section:
+    #
+    #     26  AssertionError          14 of them "deny must emit JSON on stdout"
+    #      7  tmux absent
+    #      5  MSYS path translation   /c/Users/... -> \c\Users\...
+    #      1  other
+    #
+    # (39 of the 58 sections parse cleanly from the log, so those are
+    # proportions over the parsed subset, not a census. The ordering is stable
+    # across two independent parses.)
+    #
+    # Also present and distinct: 4 encoding failures where an expected emoji
+    # arrives as U+FFFD, and 2 where awk receives a path with every backslash
+    # stripped (`D:aotaman-plugin...`). Largest single actionable class is the
+    # 14 "deny must emit JSON on stdout" in the guard-hook suites.
+    #
+    # None of it is addressed here.
     continue-on-error: ${{ matrix.os != 'ubuntu-latest' }}
     strategy:
       fail-fast: false
