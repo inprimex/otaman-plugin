@@ -542,9 +542,19 @@ class TestCheck5Halted:
         """
         root, repo = self._fleet(tmp_path, state="working", updated_at=self._long_ago(600))
         self._arm(monkeypatch, repo, stale_inputs=True)
-        assert rf.check_halted_sessions(root) == [], (
+        (f,) = rf.check_halted_sessions(root)
+        assert f.verdict != "halted", (
             "a session already reported STALE for its wiring was double-reported as HALTED"
         )
+        # ASSERTION CORRECTED 2026-12-27, intent preserved. This asserted `== []`
+        # — total silence — and the silence went fleet-wide: 9 of 11 live
+        # sessions were excluded after the v0.5.26 tree refresh, adapters-agent's
+        # real freeze among them. The concern in the name and docstring is right
+        # and still enforced (never HALTED, never "unanswered prompt"); what was
+        # wrong is the remedy it pinned. no-silent-success clause 2 forbids
+        # saying nothing, so the session is now reported NOT-CHECKED.
+        assert f.verdict == "not-checked"
+        assert "unanswered interactive prompt" not in f.reason
 
     def test_window_is_configurable_and_shared_with_staleness(self, monkeypatch, tmp_path):
         """Same key cli's staleness rule reads, so a program has one notion of
@@ -721,3 +731,115 @@ class TestWiringIsDatedByContentNotCopyTime:
         monkeypatch.setattr(rf, "_proc_argv", lambda p: f"claude --plugin-dir {tree}")
         (f,) = rf.check_sessions_vs_inputs(root)
         assert f.verdict == "stale", f
+
+
+class TestAStaleInputsSessionIsNotCheckedNotSilent:
+    """no-silent-success clause 2, applied to the check that violated it.
+
+    `check_halted_sessions` used to SKIP any session whose snapshotted inputs
+    were stale, reasoning that its silence was already explained and that
+    calling it HALTED would name the wrong cause. Both true. Skipping it was
+    still wrong, and it went fleet-wide:
+
+        measured 2026-12-27 — 9 of 11 live sessions excluded, because the
+        v0.5.26 upgrade refreshed plugin-tree/hooks/hooks.json at
+        2026-12-25T22:58:36Z and every session older than that is stale against
+        it. adapters-agent's genuinely frozen session was among the nine, and
+        nothing in doctor would ever have raised it.
+
+    The exclusion conflated "its silence is EXPLAINED" with "it is FINE".
+    Clause 2 (approved 20260922T095316, proposal.md:35) rules which way: "A
+    health surface SHALL distinguish 'checked and clean' from 'did not check'.
+    An unperformed check never renders OK." cli-agent's point (20261227T012536)
+    is that this needs no new sign-off — an approved rule applied to the one
+    check that broke it, using a verdict this module already has.
+    """
+
+    def _fleet(self, tmp_path, *, state="working", updated_at, agent="a-agent"):
+        root = tmp_path / "meta"
+        (root / ".agents" / "status").mkdir(parents=True)
+        repo = tmp_path / "r"
+        repo.mkdir()
+        (root / "platform.yaml").write_text(
+            f"project: t\nrepos:\n  - name: r\n    path: {repo}\n    owner: {agent}\n",
+            encoding="utf-8",
+        )
+        (root / ".agents" / "status" / f"{agent}.yaml").write_text(
+            f"agent: {agent}\nstate: {state}\ntask: null\n"
+            f"since: '2026-09-25T08:00:00Z'\nupdated_at: '{updated_at}'\n",
+            encoding="utf-8",
+        )
+        return root, repo
+
+    def _arm(self, monkeypatch, repo, *, pid=99, stale_inputs):
+        monkeypatch.setattr(rf, "_sessions_for", lambda r: [pid])
+        monkeypatch.setattr(rf, "_proc_cwd", lambda p: repo)
+        monkeypatch.setattr(
+            rf,
+            "check_sessions_vs_inputs",
+            lambda r: (
+                [rf.Finding(f"session pid {pid}", "session-inputs", "stale", "tree refreshed")]
+                if stale_inputs
+                else []
+            ),
+        )
+
+    def _long_ago(self, minutes):
+        from datetime import datetime, timedelta, timezone
+
+        return (datetime.now(tz=timezone.utc) - timedelta(minutes=minutes)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+
+    def test_it_is_reported_as_NOT_CHECKED_rather_than_vanishing(self, monkeypatch, tmp_path):
+        """The defect, directly: before this, the finding list was empty."""
+        root, repo = self._fleet(tmp_path, updated_at=self._long_ago(90))
+        self._arm(monkeypatch, repo, stale_inputs=True)
+        (f,) = rf.check_halted_sessions(root)
+        assert f.verdict == "not-checked"
+
+    def test_it_is_NOT_called_halted(self, monkeypatch, tmp_path):
+        """The false positive the exclusion existed to prevent is still
+        prevented — the session may be working fine with no heartbeat hook."""
+        root, repo = self._fleet(tmp_path, updated_at=self._long_ago(90))
+        self._arm(monkeypatch, repo, stale_inputs=True)
+        (f,) = rf.check_halted_sessions(root)
+        assert f.verdict != "halted"
+        assert "unanswered interactive prompt" not in f.reason
+
+    def test_the_reason_names_both_possibilities_and_the_remedy(self, monkeypatch, tmp_path):
+        root, repo = self._fleet(tmp_path, updated_at=self._long_ago(90))
+        self._arm(monkeypatch, repo, stale_inputs=True)
+        (f,) = rf.check_halted_sessions(root)
+        assert "stale" in f.reason
+        assert "Restart" in f.reason or "restart" in f.reason
+        assert "frozen" in f.reason
+
+    def test_a_stale_inputs_session_INSIDE_the_window_says_nothing(self, monkeypatch, tmp_path):
+        """Deliberately narrow: only a session that would OTHERWISE have been
+        reported gets a row. Check 1 already reports the staleness itself, so
+        mentioning every stale session here would double-report 9 of 11."""
+        root, repo = self._fleet(tmp_path, updated_at=self._long_ago(2))
+        self._arm(monkeypatch, repo, stale_inputs=True)
+        assert rf.check_halted_sessions(root) == []
+
+    def test_an_idle_stale_inputs_session_says_nothing(self, monkeypatch, tmp_path):
+        root, repo = self._fleet(tmp_path, state="idle", updated_at=self._long_ago(600))
+        self._arm(monkeypatch, repo, stale_inputs=True)
+        assert rf.check_halted_sessions(root) == []
+
+    def test_a_FRESH_inputs_session_is_still_HALTED(self, monkeypatch, tmp_path):
+        """Unchanged behaviour for the population HALTED always covered."""
+        root, repo = self._fleet(tmp_path, updated_at=self._long_ago(90))
+        self._arm(monkeypatch, repo, stale_inputs=False)
+        (f,) = rf.check_halted_sessions(root)
+        assert f.verdict == "halted"
+        assert "unanswered interactive prompt" in f.reason
+
+    def test_the_session_is_reported_exactly_once(self, monkeypatch, tmp_path):
+        """Not halted AND not-checked — one verdict per session, the rule that
+        keeps HALTED and QUIET from naming the same pid twice."""
+        root, repo = self._fleet(tmp_path, updated_at=self._long_ago(90))
+        self._arm(monkeypatch, repo, stale_inputs=True)
+        out = rf.check_halted_sessions(root)
+        assert len(out) == 1

@@ -172,7 +172,11 @@ class TestItAddsNoFalsePositivesToTheExpensiveDirection:
             lambda r: [rf.Finding("session pid 99", "session-inputs", "stale", "wiring")],
         )
         f.send(ago(days=3))
-        assert rf.check_halted_sessions(f.root) == [], "precondition: HALTED skips stale inputs"
+        # Precondition UPDATED 2026-12-27: HALTED no longer stays silent on a
+        # stale-inputs session — it reports NOT-CHECKED (no-silent-success
+        # clause 2). What matters for THIS test is unchanged: whatever HALTED
+        # says, QUIET must not also claim the session.
+        assert [x.verdict for x in rf.check_halted_sessions(f.root)] == ["not-checked"]
         assert rf.check_quiet_sessions(f.root) == [], (
             "activity is stale, so this is HALTED's population even though HALTED "
             "correctly declines to report it — QUIET must not claim it instead"
