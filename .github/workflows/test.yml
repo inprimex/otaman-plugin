@@ -82,8 +82,21 @@ jobs:
     # blocking job. A portability defect catchable only where nothing blocks
     # is a defect that ships.
     #
-    # Windows: ~155 failures, a separate problem (the bash hook suites need a
-    # POSIX shell story there). It keeps running so the count stays visible.
+    # Windows: 58 failures as of 2026-12-27, down from 209. It keeps running so
+    # the count stays visible -- a permanently red informational leg cannot tell
+    # a new regression from standing noise, which is why the number is written
+    # here at all. Do not leave it stale: the previous text said "~155" against
+    # a measured 209, and a figure nothing keeps true is read as current.
+    #
+    # The cause of the 209 was ONE thing: `bash` on this runner is
+    # C:\Windows\System32\bash.exe, the WSL launcher, which with no distro
+    # installed prints a UTF-16LE notice and exits 1 -- so hooks never ran and
+    # tests parsed the notice as output. tests/posix_shell.py now probes for a
+    # bash that can RUN A SCRIPT instead of asking PATH whether one exists.
+    #
+    # The residual 58 are a different story: mostly Git-bash MSYS path
+    # translation turning /c/Users/... into \c\Users\..., so scripts cannot
+    # find files they just created. Not addressed here.
     continue-on-error: ${{ matrix.os != 'ubuntu-latest' }}
     strategy:
       fail-fast: false
