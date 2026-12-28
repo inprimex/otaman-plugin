@@ -62,6 +62,31 @@ def _write_blocked(path: Path, *entries: dict[str, str]) -> None:
     path.write_text(body, encoding="utf-8")
 
 
+#: A DEPENDENCY-wait fixture. `_BLOCKED_ENTRY_TEMPLATE` carries a
+#: `**Proposal**:`, and otaman-core's parser DERIVES
+#: `kind == "awaiting-approval"` from that field even with no explicit
+#: `**Kind**:`. blocked-entry-lifecycle (archived 2026-09-17) is explicit that
+#: "completing tasks SHALL NOT clear an awaiting-approval entry — different
+#: wait, different terminator", so a task-complete test must not use the
+#: approval template to stand in for a dependency wait.
+_BLOCKED_DEPENDENCY_TEMPLATE = """
+## Blocked: {title}
+- **Kind**: awaiting-dependency
+- **Blocked by**: {blocked_by}
+- **Change**: {change}
+- **Blocked since**: 2026-06-10T16:15:00Z
+- **Task to resume**: Resume once the dependency ships
+"""
+
+
+def _write_blocked_dependency(path: Path, *entries: dict[str, str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "".join(_BLOCKED_DEPENDENCY_TEMPLATE.format(**e) for e in entries),
+        encoding="utf-8",
+    )
+
+
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -386,11 +411,11 @@ def test_task_complete_uses_change_field(integration_workspace):
     the sender's — it clears a genuinely cross-agent wait: cli-agent is
     blocked on plugin-agent's change, plugin-agent completes it."""
     other_blocked = integration_workspace["otaman"] / ".agents" / "blocked" / "cli-agent.md"
-    _write_blocked(
+    _write_blocked_dependency(
         other_blocked,
         {
             "title": "waiting on plugin's work",
-            "stem": "20260101T000000-cli-agent-to-human-spec-change-request",
+            "blocked_by": "plugin-agent",
             "change": "the-change",
         },
     )
@@ -429,11 +454,11 @@ def test_otaman_complete_stamps_change_so_cross_agent_sweep_fires(
     )
 
     other_blocked = integration_workspace["otaman"] / ".agents" / "blocked" / "cli-agent.md"
-    _write_blocked(
+    _write_blocked_dependency(
         other_blocked,
         {
             "title": "waiting on release-notes-fragments",
-            "stem": "20260101T000000-cli-agent-to-human-spec-change-request",
+            "blocked_by": "plugin-agent",
             "change": "release-notes-fragments",
         },
     )

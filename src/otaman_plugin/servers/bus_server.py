@@ -924,13 +924,55 @@ def auto_tombstone_blocked(
 
         def _should_tombstone(entry: Any) -> bool:
             return bool(entry.proposal) and entry.proposal in match_stems
-    else:  # task-assignment / task-complete — both are dependency-wait terminators
+    else:  # task-assignment / task-complete
         match_change = (change_name or "").strip() or None
         if not match_change:
             return []
 
+        # TYPED TERMINATION (blocked-entry-lifecycle, archived 2026-09-17):
+        # "an entry declares what it waits on, and that is what ends it", and
+        # explicitly "completing tasks SHALL NOT clear an awaiting-approval
+        # entry — different wait, different terminator".
+        #
+        # This code matched on `Change:` ALONE for both message types.
+        # Measured cost (spec-agent 20261227T230030, reproduced
+        # deterministically in a sandbox 2026-12-28): an awaiting-dependency
+        # entry reading `Blocked by: human (enrol yourself...)` was tombstoned
+        # about a second after it was written, by a task-complete for two
+        # unrelated tasks of the same change, while the human act was — and
+        # still is — outstanding. `Change:` was CONTEXT there; `Blocked by:`
+        # named the dependency.
+        #
+        # NARROWED HERE: only the task-complete path, and only where the two
+        # governing specs AGREE. The task-assignment path is deliberately
+        # unchanged — see the note below it.
+        is_assignment = msg_type == "task-assignment"
+
         def _should_tombstone(entry: Any) -> bool:
-            return entry.change == match_change
+            if entry.change != match_change:
+                return False
+            if is_assignment:
+                # UNCHANGED, because the two archived specs conflict here and
+                # resolving them is not this module's call:
+                #   auto-clear-blocked-entries (2026-09-09) spec.md:53 requires
+                #   a task-assignment to tombstone an entry carrying only
+                #   `**Change**:` — which otaman-core's parser DERIVES as
+                #   `awaiting-dependency` (measured: a Change-only entry yields
+                #   kind='awaiting-dependency', never None).
+                #   blocked-entry-lifecycle (2026-09-17) typed termination says
+                #   a dependency wait ends on task completion, not assignment.
+                # Raised with spec-agent; until it is ruled, the older explicit
+                # scenario stands rather than my reading of the newer principle.
+                return True
+            if (entry.kind or "").strip().lower() == "awaiting-approval":
+                return False  # "different wait, different terminator"
+            # A dependency on a HUMAN act is not discharged by an agent filing
+            # a task-complete. The spec's terminator is "the referenced task
+            # completes"; a human act is not a task.
+            blocked_by = (entry.get("blocked by") or "").strip().lower()
+            if blocked_by.startswith(("human", "roman")):
+                return False
+            return True
 
     return _tombstone_entries_matching(root, reason, _should_tombstone)
 
