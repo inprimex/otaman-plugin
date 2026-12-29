@@ -28,9 +28,9 @@ from typing import Any
 # Human-readable tier names → Claude Code CLI model aliases.
 # Claude Code's /model accepts these aliases, and Anthropic's API
 # accepts the same names for current models. These ARE stable: what
-# changes over time is which specific version "opus"/"sonnet"/"haiku"
+# changes over time is which specific version "fable"/"opus"/"sonnet"/"haiku"
 # resolves to — Claude Code handles that internally.
-VALID_MODEL_ALIASES = frozenset({"opus", "sonnet", "haiku", "inherit"})
+VALID_MODEL_ALIASES = frozenset({"fable", "opus", "sonnet", "haiku", "inherit"})
 VALID_EFFORT_LEVELS = frozenset({"low", "medium", "high", "xhigh", "max", "inherit"})
 
 
