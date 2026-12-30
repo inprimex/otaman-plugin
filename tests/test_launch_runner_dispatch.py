@@ -23,6 +23,7 @@ These tests verify:
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -291,7 +292,7 @@ export PYTHON=python3
 PATH="/usr/bin:/bin:$PATH"
 # Inline minimal stubs for the resolver source — runner_spawn_one needs none
 # of the resolved state, just $PYTHON.
-eval "$(awk '/^runner_spawn_one\\(\\)/,/^}}$/' {BASH_LAUNCHER})"
+eval "$(awk '/^runner_spawn_one\\(\\)/,/^}}$/' {BASH_LAUNCHER.as_posix()})"
 runner_spawn_one 127.0.0.1 {port} test-token \
     plugin-agent otaman-plugin /tmp/project myaccount alice
 """
@@ -300,6 +301,8 @@ runner_spawn_one 127.0.0.1 {port} test-token \
         capture_output=True,
         text=True,
         timeout=15,
+        # Git Bash on Windows would rewrite the /tmp/project argument.
+        env={**os.environ, "MSYS2_ARG_CONV_EXCL": "*"},
     )
     assert result.returncode == 0, (
         f"runner_spawn_one failed:\nstdout={result.stdout}\nstderr={result.stderr}"
@@ -326,7 +329,7 @@ def test_runner_spawn_one_returns_session_name(mock_runner):
 set -eu
 export PYTHON=python3
 PATH="/usr/bin:/bin:$PATH"
-eval "$(awk '/^runner_spawn_one\\(\\)/,/^}}$/' {BASH_LAUNCHER})"
+eval "$(awk '/^runner_spawn_one\\(\\)/,/^}}$/' {BASH_LAUNCHER.as_posix()})"
 runner_spawn_one 127.0.0.1 {port} test-token \
     plugin-agent otaman-plugin /tmp/project '' bob
 """
@@ -350,7 +353,7 @@ def test_runner_spawn_one_handles_unreachable():
 set -eu
 export PYTHON=python3
 PATH="/usr/bin:/bin:$PATH"
-eval "$(awk '/^runner_spawn_one\\(\\)/,/^}}$/' {BASH_LAUNCHER})"
+eval "$(awk '/^runner_spawn_one\\(\\)/,/^}}$/' {BASH_LAUNCHER.as_posix()})"
 runner_spawn_one 127.0.0.1 1 test-token \
     plugin-agent otaman-plugin /tmp/project '' alice
 """

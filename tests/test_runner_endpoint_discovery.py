@@ -58,6 +58,9 @@ def run_ps(harness_path: Path, body: str, env: dict | None = None) -> dict:
     full_env = dict(os.environ)
     if env:
         full_env.update(env)
+        # PowerShell takes $HOME from USERPROFILE on Windows and ignores HOME there.
+        if "HOME" in env:
+            full_env["USERPROFILE"] = env["HOME"]
     proc = subprocess.run(
         [PWSH, "-NoProfile", "-NonInteractive", "-File", str(script_file)],
         capture_output=True,
@@ -427,6 +430,10 @@ class TestResolveRunnerToken:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="the fake ssh.exe is a shell script, which Windows cannot run; the real ssh would be used",
+)
 class TestSshCatReusesResolvedInvocation:
     @pytest.fixture
     def fake_ssh_exe(self, tmp_path):
