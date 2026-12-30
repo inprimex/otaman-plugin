@@ -2189,6 +2189,18 @@ if (-not $NoRunner) {
     $endpoint = $discovery.Endpoint
     $configuredSource = $runnerSource -in @('FromBlock', 'FromFile')
 
+    # A preview stops here: POSTing /spawn starts real sessions, and resolving
+    # the token can open an SSH connection. The bash launcher previews its
+    # runner path the same way.
+    if ($DryRun -and $endpoint) {
+        $scheme = if ($endpoint.Tls) { 'https' } else { 'http' }
+        foreach ($repo in $valid) {
+            $rAgent = if ($repo.owner) { $repo.owner } else { $repo.name }
+            Write-Host "  would spawn $rAgent@$($repo.name) via runner ${scheme}://$($endpoint.Host):$($endpoint.Port)" -ForegroundColor DarkGray
+        }
+        exit 0
+    }
+
     # FromFile's endpoint already carries a token (parsed from the local
     # file). FromBlock doesn't -- resolve + cache it now, once for the
     # whole batch (task 3.6), via runner_token_source's grammar.
