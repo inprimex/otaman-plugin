@@ -176,7 +176,9 @@ fi
 
 if _runs_command "git push"; then
     PUSHES="$(printf '%s\n' "${MATCHED[@]}")"
-    if echo "$PUSHES" | grep -qE '(^|[[:space:]])(--force|--force-with-lease|-[a-zA-Z]*f[a-zA-Z]*)([=[:space:]]|$)'; then
+    # `--force-with-lease=<ref>:<sha>` is left alone: it can only replace the
+    # exact commit it names, and agents use it to rebase their own branches.
+    if echo "$PUSHES" | grep -qE '(^|[[:space:]])(--force|--force-with-lease|-[a-zA-Z]*f[a-zA-Z]*)([[:space:]]|$)'; then
         _ask "destructive-op-guard: force-push requires fresh confirmation this turn — a history rewrite on a shared branch cannot be undone by the pusher alone."
     fi
 

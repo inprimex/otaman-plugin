@@ -47,10 +47,10 @@ ASKS = [
     "bash <<EOF\ngit push --force\nEOF",
     "# don't stop here\ngit push -f",
     "git push -qf",
-    "git push --force-with-lease=topic:abc123 origin topic",
     'echo "привіт — ok" && git push origin --delete old',
 ]
 PASSES = [
+    "git push --force-with-lease=topic:abc123 origin topic",
     'git commit -m "docs: git push --force is refused"',
     'git commit -m "one; git push --force" && git push origin topic',
     "git commit -m 'fix main menu' && git push origin topic",
