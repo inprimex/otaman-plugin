@@ -267,7 +267,7 @@ class TestValidation:
         assert result.model == ""
 
     def test_valid_aliases(self, maestro_folder):
-        for alias in ("opus", "sonnet", "haiku"):
+        for alias in ("fable", "opus", "sonnet", "haiku"):
             _write_platform(maestro_folder, models={"default": alias})
             result = mr.resolve_tier(maestro_folder)
             assert result.model == alias
