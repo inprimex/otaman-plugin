@@ -59,8 +59,18 @@ TOOL_NAME="$(json_get "$INPUT" "tool_name")"
 # PowerShell runs the same git and gh commands; on Windows it is the main shell.
 [[ "$TOOL_NAME" == "Bash" || "$TOOL_NAME" == "PowerShell" ]] || exit 0
 
-COMMAND="$(json_get "$INPUT" "command")"
+# shellcheck source=_resolve.sh
+source "$(dirname "${BASH_SOURCE[0]}")/_resolve.sh"
+
+COMMAND="$(command_text "$INPUT")"
 [[ -n "$COMMAND" ]] || exit 0
+
+# One entry per command the call runs, quoted text kept but never split.
+SEGMENTS=()
+while IFS= read -r _line; do
+    _line="${_line%$'\r'}"
+    [[ "$_line" == "S "* ]] && SEGMENTS+=("${_line#S }")
+done < <(scan_command "$INPUT" "$TOOL_NAME")
 
 # Emit a PreToolUse "ask" (fresh confirmation required this turn) with the
 # reason in BOTH permissionDecisionReason (to the model) and systemMessage
@@ -91,29 +101,25 @@ _ask() {
 # specific to `gh pr merge` — `gh repo delete` and the push patterns had it
 # too, for every caller.
 #
-# Fix: only match when the pattern begins a COMMAND. The command text is split
-# on the separators that start a new command — `;` `&&` `||` `|`, newline, and
-# `$(`/backtick for substitution — and each segment is tested from its start.
-# That keeps `echo '... gh pr merge ...'` (segment starts with `echo`) and
-# `grep -rn 'gh pr merge'` (starts with `grep`) out, while `a && gh pr merge 5`
-# and `echo $(gh pr merge 5)` stay in.
+# Fix: only match when the pattern begins a COMMAND. command_scan.awk splits
+# the call into the commands it runs, aware of quotes and heredocs, and each is
+# tested from its start. That keeps `echo '... gh pr merge ...'` and a commit
+# message that names a dangerous command out, while `a && gh pr merge 5` and
+# `echo $(gh pr merge 5)` stay in.
 #
-# Known residual, stated rather than hidden: a heredoc body line that itself
-# BEGINS with a dangerous command still matches, because the hook sees one
-# opaque string and cannot parse heredoc boundaries. That is far narrower than
-# "mentions it anywhere" and errs toward asking.
+# The match is left in MATCHED, so flags and branch names are read from the
+# command that runs, not from the rest of the call: `git push origin feat` next
+# to `gh pr create --base main` is not a push to main.
+MATCHED=()
 _runs_command() {
     local pattern="$1" segment
-    while IFS= read -r segment; do
-        segment="${segment#"${segment%%[![:space:]]*}"}"
+    MATCHED=()
+    for segment in ${SEGMENTS[@]+"${SEGMENTS[@]}"}; do
         case "$segment" in
-            "$pattern"*) return 0 ;;
+            "$pattern"*) MATCHED+=("$segment") ;;
         esac
-    done <<EOF
-$(printf '%s' "$COMMAND" | sed -e 's/&&/\n/g' -e 's/||/\n/g' -e 's/;/\n/g' \
-    -e 's/|/\n/g' -e 's/\$(/\n/g' -e 's/`/\n/g')
-EOF
-    return 1
+    done
+    [[ "${#MATCHED[@]}" -gt 0 ]]
 }
 
 # --- caller discrimination (destructive-op-guard, 2026-09-25) --------------
@@ -169,11 +175,14 @@ if _runs_command "gh repo delete"; then
 fi
 
 if _runs_command "git push"; then
-    if echo "$COMMAND" | grep -qE '(^|[[:space:]])(--force|--force-with-lease|-f)([[:space:]]|$)'; then
+    PUSHES="$(printf '%s\n' "${MATCHED[@]}")"
+    # `--force-with-lease=<ref>:<sha>` is left alone: it can only replace the
+    # exact commit it names, and agents use it to rebase their own branches.
+    if echo "$PUSHES" | grep -qE '(^|[[:space:]])(--force|--force-with-lease|-[a-zA-Z]*f[a-zA-Z]*)([[:space:]]|$)'; then
         _ask "destructive-op-guard: force-push requires fresh confirmation this turn — a history rewrite on a shared branch cannot be undone by the pusher alone."
     fi
 
-    if [[ "$COMMAND" == *"--delete"* ]]; then
+    if [[ "$PUSHES" == *"--delete"* ]]; then
         _ask "destructive-op-guard: deleting a remote branch is a shared, hard-to-reverse operation — requires fresh confirmation this turn."
     fi
 
@@ -185,13 +194,13 @@ if _runs_command "git push"; then
     # argument at all" from "a real non-main branch argument" from the
     # command string alone is not robust; start narrow (D5), widen via a
     # spec delta if a bare-push-to-main incident is ever observed.
-    if echo "$COMMAND" | grep -qE '(^|[^A-Za-z0-9_/.-])(main|master)([^A-Za-z0-9_/.-]|$)'; then
+    if echo "$PUSHES" | grep -qE '(^|[^A-Za-z0-9_/.-])(main|master)([^A-Za-z0-9_/.-]|$)'; then
         _ask "destructive-op-guard: pushing to 'main'/'master' requires fresh confirmation this turn."
     fi
 fi
 
 if _runs_command "git branch -D" || _runs_command "git branch --delete --force"; then
-    if echo "$COMMAND" | grep -qE '(^|[[:space:]])(main|master)([[:space:]]|$)'; then
+    if printf '%s\n' "${MATCHED[@]}" | grep -qE '(^|[[:space:]])(main|master)([[:space:]]|$)'; then
         _ask "destructive-op-guard: force-deleting 'main'/'master' requires fresh confirmation this turn."
     fi
 fi

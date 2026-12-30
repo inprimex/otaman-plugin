@@ -54,17 +54,6 @@ json_get() {
     echo "$json" | sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -1
 }
 
-# --- Whole command, embedded quotes included ---
-# json_get stops at the first quote character, escaped or not. PowerShell
-# commands quote their paths, so they are read to the real end of the JSON
-# string and unescaped (\n becomes a newline, \X becomes X).
-json_get_command() {
-    printf '%s' "$1" | tr -d '\r\n' \
-        | sed -n 's/.*"command"[[:space:]]*:[[:space:]]*"\(\([^"\\]\|\\.\)*\)".*/\1/p' \
-        | sed -e 's/\\\\/\x01/g' -e 's/\\r//g' -e 's/\\n/\n/g' -e 's/\\t/ /g' \
-            -e 's/\\\(.\)/\1/g' -e 's/\x01/\\/g'
-}
-
 # --- Deny helper ---
 # Emit a PreToolUse deny with the reason in BOTH permissionDecisionReason
 # (to the model) and systemMessage (to the operator), then exit 0. Exit 0 —
@@ -209,8 +198,7 @@ PYEOF
 # when committed by the owner". An unidentifiable committer is if anything
 # more reason to ask about structure, not less.
 case "$(json_get "$INPUT" "tool_name")" in
-    Bash) check_structural_commit "$(json_get "$INPUT" "command")" ;;
-    PowerShell) check_structural_commit "$(json_get_command "$INPUT")" ;;
+    Bash|PowerShell) check_structural_commit "$(command_text "$INPUT")" ;;
 esac
 
 [[ -n "$CURRENT_AGENT" ]] || exit 0
@@ -405,30 +393,14 @@ check_path_ownership() {
 
 # --- For Bash tool, scan for file-writing patterns targeting other repos ---
 if [[ "$TOOL_NAME" == "Bash" ]]; then
-    COMMAND="$(json_get "$INPUT" "command")"
-    [[ -n "$COMMAND" ]] || exit 0
-
-
-    # Extract potential target paths from redirect operators and common write commands
-    # This is best-effort — not all Bash writes can be detected statically
-    WRITE_TARGETS=""
-
-    # Redirects: > or >> followed by a path
-    for target in $(echo "$COMMAND" | sed -n 's/.*>[>]*[[:space:]]*\([^;|&[:space:]]*\).*/\1/gp'); do
-        [[ -n "$target" && "$target" != "/dev/null" ]] && WRITE_TARGETS="$WRITE_TARGETS $target"
-    done
-
-    # tee command targets
-    for target in $(echo "$COMMAND" | sed -n 's/.*tee[[:space:]]\+\(-a[[:space:]]\+\)\?\([^;|&[:space:]]*\).*/\2/gp'); do
-        [[ -n "$target" ]] && WRITE_TARGETS="$WRITE_TARGETS $target"
-    done
-
-    if [[ -z "$WRITE_TARGETS" ]]; then
-        exit 0  # No detectable file writes — allow
-    fi
-
+    # Files written through `>`, `>>` or `tee`. Best-effort: not all Bash
+    # writes can be detected statically.
     # Check each detected write target against ownership
-    for raw_target in $WRITE_TARGETS; do
+    while IFS= read -r raw_target; do
+        raw_target="${raw_target%$'\r'}"
+        [[ "$raw_target" == "W "* ]] || continue
+        raw_target="${raw_target#W }"
+        [[ "$raw_target" != /dev/* ]] || continue
         if [[ "$raw_target" == /* ]] || { _on_windows && [[ "$raw_target" == [A-Za-z]:* ]]; }; then
             CHECK_PATH="$raw_target"
         elif [[ -d "$(dirname "$raw_target" 2>/dev/null)" ]]; then
@@ -440,7 +412,7 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
         CHECK_PATH="$(path_key "$CHECK_PATH")"
         check_spec_protection "$CHECK_PATH" " via Bash redirect"
         check_path_ownership "$CHECK_PATH" " via Bash redirect"
-    done
+    done < <(scan_command "$INPUT" Bash)
     exit 0  # All targets allowed or unresolvable
 fi
 
@@ -448,7 +420,7 @@ fi
 # Best-effort like the Bash scan above. A path built from a variable, a .NET
 # call and a copy or move are not seen.
 if [[ "$TOOL_NAME" == "PowerShell" ]]; then
-    COMMAND="$(json_get_command "$INPUT")"
+    COMMAND="$(command_text "$INPUT")"
     [[ -n "$COMMAND" ]] || exit 0
 
     _arg="(\"[^\"]+\"|'[^']+'|[^[:space:]\"'|;&)}]+)"
