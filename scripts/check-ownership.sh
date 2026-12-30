@@ -54,6 +54,17 @@ json_get() {
     echo "$json" | sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -1
 }
 
+# --- Whole command, embedded quotes included ---
+# json_get stops at the first quote character, escaped or not. PowerShell
+# commands quote their paths, so they are read to the real end of the JSON
+# string and unescaped (\n becomes a newline, \X becomes X).
+json_get_command() {
+    printf '%s' "$1" | tr -d '\r\n' \
+        | sed -n 's/.*"command"[[:space:]]*:[[:space:]]*"\(\([^"\\]\|\\.\)*\)".*/\1/p' \
+        | sed -e 's/\\\\/\x01/g' -e 's/\\r//g' -e 's/\\n/\n/g' -e 's/\\t/ /g' \
+            -e 's/\\\(.\)/\1/g' -e 's/\x01/\\/g'
+}
+
 # --- Deny helper ---
 # Emit a PreToolUse deny with the reason in BOTH permissionDecisionReason
 # (to the model) and systemMessage (to the operator), then exit 0. Exit 0 —
@@ -197,9 +208,10 @@ PYEOF
 # the commit touches, and the requirement is explicit that it applies "even
 # when committed by the owner". An unidentifiable committer is if anything
 # more reason to ask about structure, not less.
-if [[ "$(json_get "$INPUT" "tool_name")" == "Bash" ]]; then
-    check_structural_commit "$(json_get "$INPUT" "command")"
-fi
+case "$(json_get "$INPUT" "tool_name")" in
+    Bash) check_structural_commit "$(json_get "$INPUT" "command")" ;;
+    PowerShell) check_structural_commit "$(json_get_command "$INPUT")" ;;
+esac
 
 [[ -n "$CURRENT_AGENT" ]] || exit 0
 
@@ -220,7 +232,8 @@ fi
 # owner costs a python spawn, and this hook runs on every Write and Edit.
 check_knowledge_partition() {
     local target="$1"
-    local kdir="$PROJECT_ROOT/.agents/knowledge"
+    local kdir
+    kdir="$(path_key "$PROJECT_ROOT/.agents/knowledge")"
     [[ "$target" == "$kdir/"* ]] || return 0
     [[ -f "$target" ]] || return 0
 
@@ -289,7 +302,7 @@ PLATFORM_YAML="$PROJECT_ROOT/platform.yaml"
 if [[ -f "$PLATFORM_YAML" ]]; then
     SPECS_REL="$(sed -n '/^specs:/,/^[a-z]/{s/^  path:[[:space:]]*//p;}' "$PLATFORM_YAML" | head -1 | tr -d '[:space:]')"
     if [[ -n "$SPECS_REL" ]]; then
-        SPECS_ABS="$(cd "$PROJECT_ROOT/$SPECS_REL" 2>/dev/null && pwd)" || SPECS_ABS=""
+        SPECS_ABS="$(cd "$PROJECT_ROOT/$SPECS_REL" 2>/dev/null && path_key "$(pwd)")" || SPECS_ABS=""
     fi
 fi
 
@@ -297,7 +310,7 @@ fi
 if [[ -n "$SPECS_ABS" ]]; then
     for idx in "${!PATHS_ARR[@]}"; do
         local_rel="${PATHS_ARR[$idx]}"
-        local_abs="$(cd "$PROJECT_ROOT/$local_rel" 2>/dev/null && pwd 2>/dev/null)" || continue
+        local_abs="$(cd "$PROJECT_ROOT/$local_rel" 2>/dev/null && path_key "$(pwd)")" || continue
         if [[ "$local_abs" == "$SPECS_ABS" ]]; then
             SPECS_OWNER="${OWNERS_ARR[$idx]:-}"
             break
@@ -333,7 +346,7 @@ check_spec_protection() {
             for idx in "${!PATHS_ARR[@]}"; do
                 local repo_rel="${PATHS_ARR[$idx]}"
                 local repo_abs
-                repo_abs="$(cd "$PROJECT_ROOT/$repo_rel" 2>/dev/null && pwd)" || continue
+                repo_abs="$(cd "$PROJECT_ROOT/$repo_rel" 2>/dev/null && path_key "$(pwd)")" || continue
                 if [[ "$CHECK_PATH" == "$repo_abs"/* && "${OWNERS_ARR[$idx]:-}" == "$CURRENT_AGENT" ]]; then
                     return 0  # Repo owner can modify contracts in their own repo
                 fi
@@ -351,7 +364,7 @@ check_spec_protection() {
             for idx in "${!PATHS_ARR[@]}"; do
                 local repo_rel="${PATHS_ARR[$idx]}"
                 local repo_abs
-                repo_abs="$(cd "$PROJECT_ROOT/$repo_rel" 2>/dev/null && pwd)" || continue
+                repo_abs="$(cd "$PROJECT_ROOT/$repo_rel" 2>/dev/null && path_key "$(pwd)")" || continue
                 if [[ "$CHECK_PATH" == "$repo_abs"/* && "${OWNERS_ARR[$idx]:-}" == "$CURRENT_AGENT" ]]; then
                     return 0  # Repo owner can modify contracts in their own repo
                 fi
@@ -375,7 +388,7 @@ check_path_ownership() {
         [[ -n "$REPO_REL" && -n "$REPO_OWNER" ]] || continue
 
         local REPO_ABS
-        REPO_ABS="$(cd "$PROJECT_ROOT/$REPO_REL" 2>/dev/null && pwd)" || continue
+        REPO_ABS="$(cd "$PROJECT_ROOT/$REPO_REL" 2>/dev/null && path_key "$(pwd)")" || continue
 
         if [[ "$CHECK_PATH" == "$REPO_ABS"/* || "$CHECK_PATH" == "$REPO_ABS" ]]; then
             if [[ "$REPO_OWNER" == "$CURRENT_AGENT" ]]; then
@@ -416,7 +429,7 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
 
     # Check each detected write target against ownership
     for raw_target in $WRITE_TARGETS; do
-        if [[ "$raw_target" == /* ]]; then
+        if [[ "$raw_target" == /* ]] || { _on_windows && [[ "$raw_target" == [A-Za-z]:* ]]; }; then
             CHECK_PATH="$raw_target"
         elif [[ -d "$(dirname "$raw_target" 2>/dev/null)" ]]; then
             CHECK_PATH="$(cd "$(dirname "$raw_target")" 2>/dev/null && pwd)/$(basename "$raw_target")" || continue
@@ -424,10 +437,56 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
             continue  # Can't resolve — skip
         fi
 
+        CHECK_PATH="$(path_key "$CHECK_PATH")"
         check_spec_protection "$CHECK_PATH" " via Bash redirect"
         check_path_ownership "$CHECK_PATH" " via Bash redirect"
     done
     exit 0  # All targets allowed or unresolvable
+fi
+
+# --- PowerShell tool (Windows): redirects and the cmdlets that write a file ---
+# Best-effort like the Bash scan above. A path built from a variable, a .NET
+# call and a copy or move are not seen.
+if [[ "$TOOL_NAME" == "PowerShell" ]]; then
+    COMMAND="$(json_get_command "$INPUT")"
+    [[ -n "$COMMAND" ]] || exit 0
+
+    _arg="(\"[^\"]+\"|'[^']+'|[^[:space:]\"'|;&)}]+)"
+    _writers='(set-content|add-content|clear-content|out-file|tee-object|new-item|remove-item|sc|ac|clc|tee|ni|ri|rm|del)'
+    _redirect_re=">[[:space:]]*${_arg}(.*)"
+    _named_re="[[:space:]]-(path|literalpath|filepath|lp|pspath)[[:space:]:]+${_arg}"
+    _first_re="^${_writers}[[:space:]]+(-(force|append|recurse|nonewline)[[:space:]]+)*${_arg}"
+
+    _check_ps_target() {
+        local t="$1"
+        t="${t#[\"\']}"
+        t="${t%[\"\']}"
+        case "$t" in
+            ''|-*|'$'*|'&'*) return 0 ;;
+        esac
+        t="$(path_key "$t")"
+        check_spec_protection "$t" " via PowerShell"
+        check_path_ownership "$t" " via PowerShell"
+    }
+
+    shopt -s nocasematch
+    while IFS= read -r segment; do
+        segment="${segment#"${segment%%[![:space:]({]*}"}"
+        if [[ "$segment" =~ ^${_writers}([[:space:]]|$) ]]; then
+            if [[ "$segment" =~ $_named_re ]]; then
+                _check_ps_target "${BASH_REMATCH[2]}"
+            elif [[ "$segment" =~ $_first_re ]]; then
+                _check_ps_target "${BASH_REMATCH[4]}"
+            fi
+        fi
+        _tail="$segment"
+        while [[ "$_tail" =~ $_redirect_re ]]; do
+            _next="${BASH_REMATCH[2]}"
+            _check_ps_target "${BASH_REMATCH[1]}"
+            _tail="$_next"
+        done
+    done < <(printf '%s\n' "$COMMAND" | tr ';|' '\n\n' | sed 's/&&/\n/g')
+    exit 0
 fi
 
 # --- For Write/Edit tools: check file_path ---
@@ -441,6 +500,7 @@ fi
 
 # Normalize: remove trailing slash
 TARGET_PATH="${TARGET_PATH%/}"
+TARGET_PATH="$(path_key "$TARGET_PATH")"
 
 check_spec_protection "$TARGET_PATH"
 check_knowledge_partition "$TARGET_PATH"

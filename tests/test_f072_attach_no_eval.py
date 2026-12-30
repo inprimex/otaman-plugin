@@ -59,7 +59,7 @@ def _run_spawn_one(port: int) -> subprocess.CompletedProcess:
 set -eu
 export PYTHON=python3
 PATH="/usr/bin:/bin:$PATH"
-eval "$(awk '/^runner_spawn_one\\(\\)/,/^}}$/' {BASH_LAUNCHER})"
+eval "$(awk '/^runner_spawn_one\\(\\)/,/^}}$/' {BASH_LAUNCHER.as_posix()})"
 runner_spawn_one 127.0.0.1 {port} test-token plugin-agent otaman-plugin /tmp/project '' bob
 """
     return subprocess.run([BASH, "-c", script], capture_output=True, text=True, timeout=15)

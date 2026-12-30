@@ -47,10 +47,11 @@ class TestPluginDirWiringNote:
             {"runner": {"agent_bootstrap": {"plugin_dir": str(vendored)}}}
         )
         assert "are available" in note
-        assert str(vendored) in note
+        assert vendored.as_posix() in note
 
     def test_expands_user_home_in_plugin_dir(self, monkeypatch, tmp_path):
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))  # what Windows reads
         (tmp_path / "vendored").mkdir()
         note = gen._plugin_dir_wiring_note(
             {"runner": {"agent_bootstrap": {"plugin_dir": "~/vendored"}}}

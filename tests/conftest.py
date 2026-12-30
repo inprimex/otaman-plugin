@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import stat
 import sys
 from pathlib import Path
@@ -27,6 +28,23 @@ _CORE_SRC = str(Path(__file__).resolve().parent.parent.parent / "otaman-core" / 
 # happens to sit in /usr/bin, which is the only thing these fixtures ever
 # wanted from it.
 _STUB_SHEBANG = f"#!{sys.executable}"
+
+
+def _install_stub(stub: Path, text: str) -> None:
+    """Write *text* as an executable. Windows cannot use a `#!C:\\...` line, so
+    there the Python goes beside a small bash wrapper that runs it."""
+    if os.name == "nt":
+        script = stub.with_name("_otaman_stub.py")
+        script.write_text(text, encoding="utf-8")
+        python = Path(sys.executable).as_posix()
+        text = (
+            "#!/usr/bin/env bash\n"
+            'export PYTHONUTF8=1 USERPROFILE="${USERPROFILE:-$(cygpath -w "$HOME")}"\n'
+            f'exec "{python}" "{script.as_posix()}" "$@"\n'
+        )
+    stub.write_text(text, encoding="utf-8", newline="\n")
+    stub.chmod(stub.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+
 
 # bus-test-isolation 4.2: adopt the shared otaman_core.testing primitive
 # (autouse `isolate_bus` fixture, discovered by name) in place of the
@@ -59,7 +77,8 @@ def otaman_stub_bin(tmp_path):
     bin_dir = tmp_path / "_stub_bin"
     bin_dir.mkdir()
     stub = bin_dir / "otaman"
-    stub.write_text(
+    _install_stub(
+        stub,
         f"""{_STUB_SHEBANG}
 import sys
 sys.path.insert(0, {_CORE_SRC!r})
@@ -72,9 +91,7 @@ if sys.argv[1:] == ["whoami", "--resolve-only"]:
     sys.exit(1)
 sys.exit(2)
 """,
-        encoding="utf-8",
     )
-    stub.chmod(stub.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
     return bin_dir
 
 
@@ -92,13 +109,12 @@ def otaman_stale_stub_bin(tmp_path):
     bin_dir = tmp_path / "_stale_stub_bin"
     bin_dir.mkdir()
     stub = bin_dir / "otaman"
-    stub.write_text(
+    _install_stub(
+        stub,
         f"""{_STUB_SHEBANG}
 print("  ──────────────────────────────────────")
 print("    Otaman: plugin-agent")
 print("  ──────────────────────────────────────")
 """,
-        encoding="utf-8",
     )
-    stub.chmod(stub.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
     return bin_dir

@@ -22,6 +22,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _hook_env import hook_path
 from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
@@ -68,7 +69,7 @@ def run_bash(
         text=True,
         timeout=15,
         cwd=str(cwd),
-        env={"PATH": "/usr/bin:/bin", "HOME": str(cwd)},
+        env={"PATH": hook_path(), "HOME": str(cwd)},
     )
     out = proc.stdout.strip()
     return proc.returncode, (json.loads(out) if out else None)
@@ -100,7 +101,7 @@ class TestNonBashOrIrrelevant:
             text=True,
             timeout=15,
             cwd=str(git_repo),
-            env={"PATH": "/usr/bin:/bin", "HOME": str(git_repo)},
+            env={"PATH": hook_path(), "HOME": str(git_repo)},
         )
         assert proc.returncode == 0
         assert proc.stdout.strip() == ""
@@ -171,7 +172,7 @@ class TestPublishMergeClassAlwaysConfirms:
             text=True,
             timeout=15,
             cwd=str(git_repo),
-            env={"PATH": "/usr/bin:/bin", "HOME": str(git_repo)},
+            env={"PATH": hook_path(), "HOME": str(git_repo)},
         )
         assert proc.stdout.strip(), "agent_type alone did not trigger the fork floor"
 

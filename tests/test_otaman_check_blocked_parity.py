@@ -191,7 +191,9 @@ class TestOtamanBlockedTool:
         """
         _write(workspace, APPROVAL)
         otaman_blocked.fn(cwd=str(workspace["repo"]), action="clear", task_name="approval wait")
-        text = (workspace["root"] / ".agents" / "blocked" / "plugin-agent.md").read_text()
+        text = (workspace["root"] / ".agents" / "blocked" / "plugin-agent.md").read_text(
+            encoding="utf-8"
+        )
         assert "approval wait" in text, "the record was destroyed, not tombstoned"
         assert "— manually-cleared -->" in text
         assert parse_entries(text) == [], "entry must no longer read as live"
@@ -201,7 +203,9 @@ class TestOtamanBlockedTool:
         the FIRST entry must not hide the second."""
         _write(workspace, APPROVAL + DEPENDENCY)
         otaman_blocked.fn(cwd=str(workspace["repo"]), action="clear", task_name="approval wait")
-        text = (workspace["root"] / ".agents" / "blocked" / "plugin-agent.md").read_text()
+        text = (workspace["root"] / ".agents" / "blocked" / "plugin-agent.md").read_text(
+            encoding="utf-8"
+        )
         assert [e.display_title for e in parse_entries(text)] == ["dependency wait"]
 
     def test_clear_refuses_an_unknown_title(self, workspace):
@@ -223,9 +227,9 @@ class TestOtamanBlockedTool:
 
         _write(workspace, APPROVAL)
         path = workspace["root"] / ".agents" / "blocked" / "plugin-agent.md"
-        before = path.read_text()
+        before = path.read_text(encoding="utf-8")
         otaman_blocked.fn(cwd=str(workspace["repo"]), action="clear", task_name="approval wait")
-        via_mcp = path.read_text()
+        via_mcp = path.read_text(encoding="utf-8")
 
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         via_core = tombstone(before, parse_entries(before), reason="manually-cleared", today=today)

@@ -29,11 +29,11 @@ INPUT="$(cat)"
 # ".agents/bus/" — just costs one unnecessary python spawn; the real,
 # JSON-aware path check happens in check_bus_message.py.)
 case "$INPUT" in
-    *'.agents/bus/'*) ;;
+    *'.agents/bus/'*|*'.agents\\bus\\'*) ;;  # Windows paths, as JSON writes them
     *) exit 0 ;;
 esac
 case "$INPUT" in
-    *'/acks/'*) exit 0 ;;
+    *'/acks/'*|*'\\acks\\'*) exit 0 ;;
 esac
 
 PY="$(resolve_otaman_python "$PLUGIN_ROOT")" || exit 0
