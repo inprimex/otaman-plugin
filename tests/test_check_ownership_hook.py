@@ -196,7 +196,9 @@ class TestDenySurfacesReason:
 
     def test_bash_redirect_to_other_repo_denied(self, project, otaman_stub_bin):
         tgt = project["base"] / "otherrepo" / "src" / "x.txt"
-        reason = assert_denied(*run_bash(project, f"echo hi > {tgt}", path=otaman_stub_bin))
+        reason = assert_denied(
+            *run_bash(project, f"echo hi > {tgt.as_posix()}", path=otaman_stub_bin)
+        )
         assert "Bash redirect" in reason
 
     def test_deny_json_is_valid_with_quoted_agent_name(self, project, otaman_stub_bin):

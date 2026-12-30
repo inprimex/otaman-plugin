@@ -563,3 +563,19 @@ path_key() {
     fi
     printf '%s' "$p" | tr '[:upper:]' '[:lower:]'
 }
+
+# --- Reading the command of a Bash or PowerShell tool call ------------------
+#
+# scan_command <payload> <tool>  lists what the command runs and writes; see
+# command_scan.awk for the output. command_text prints the command itself.
+_COMMAND_SCAN="$(dirname "${BASH_SOURCE[0]}")/command_scan.awk"
+
+scan_command() {
+    local shell=""
+    [[ "$2" == "PowerShell" ]] && shell=ps
+    printf '%s\n' "$1" | LC_ALL=C awk -v shell="$shell" -f "$_COMMAND_SCAN"
+}
+
+command_text() {
+    printf '%s\n' "$1" | LC_ALL=C awk -v mode=command -f "$_COMMAND_SCAN"
+}
