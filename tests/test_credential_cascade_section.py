@@ -38,7 +38,7 @@ class TestRenderCredentialCascadeSection:
         assert "**program**:" in block
         assert "**tenant**:" in block
         assert "**org**:" not in block  # no orgs/<org>/ in this path
-        assert str(root / ".otaman" / "secrets.env") in block
+        assert (root / ".otaman" / "secrets.env").as_posix() in block
 
     def test_marks_existing_vs_absent_files(self, tmp_path, monkeypatch):
         monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
@@ -57,7 +57,7 @@ class TestRenderCredentialCascadeSection:
         root.mkdir(parents=True)
         block = gen._render_credential_cascade_section(root)
         assert "**org**:" in block
-        assert str(tmp_path / "orgs" / "acme" / "config" / "secrets.env") in block
+        assert (tmp_path / "orgs" / "acme" / "config" / "secrets.env").as_posix() in block
 
     def test_renders_key_provenance_nearest_scope_wins(self, tmp_path, monkeypatch):
         monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")

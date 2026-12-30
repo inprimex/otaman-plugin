@@ -67,7 +67,7 @@ def _make_otaman_root(tmp_path: Path, *, project: str = "proj", owner: str = "ag
 
 
 def _write_exec(path: Path, body: str) -> None:
-    path.write_text(body, encoding="utf-8")
+    path.write_text(body, encoding="utf-8", newline="\n")
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
@@ -104,9 +104,14 @@ def _link_coreutils(bindir: Path) -> None:
             # its site-packages (PyYAML). Exec-ing it by absolute path keeps
             # venv resolution intact.
             wrapper = bindir / "python3"
-            wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+            wrapper.write_text(
+                f'#!/bin/sh\nexec {shlex.quote(Path(sys.executable).as_posix())} "$@"\n',
+                newline="\n",
+            )
             wrapper.chmod(0o755)
             continue
+        if os.name == "nt":
+            continue  # Git Bash finds its own /usr/bin; a linked .exe misses its DLLs
         src = shutil.which(name)
         if src and not (bindir / name).exists():
             os.symlink(src, bindir / name)
@@ -140,11 +145,11 @@ def _make_bindir(
         otaman,
         f"""#!/usr/bin/env bash
 if [[ "$1" == "acting-lock" && "$2" == "run" ]]; then
-    printf '%s\\n' "$*" >> {args_log}
+    printf '%s\\n' "$*" >> {args_log.as_posix()}
     exit {otaman_run_rc}
 fi
 if [[ "$1" == "acting-lock" && "$2" == "probe" ]]; then
-    printf '%s\\n' "$*" >> {probe_log}
+    printf '%s\\n' "$*" >> {probe_log.as_posix()}
     # emit a live-holder JSON so acting_print_holder can parse it
     h='{{"pid": 4242, "mode": "background", "tmux_session": "proj_agent", "started_at": "x"}}'
     printf '{{"held": true, "holder": %s}}\\n' "$h"
@@ -163,7 +168,7 @@ exit 0
         _write_exec(
             bindir / "tmux",
             f"""#!/usr/bin/env bash
-printf '%s\\n' "$*" >> {tmux_log}
+printf '%s\\n' "$*" >> {tmux_log.as_posix()}
 case "$1" in
   has-session) exit 1 ;;   # no live identity session
   *) exit 0 ;;
@@ -358,7 +363,7 @@ class TestAttachFirst:
             bindir / "otaman",
             f"""#!/usr/bin/env bash
 if [[ "$1" == "acting-lock" && "$2" == "run" ]]; then
-    printf '%s\\n' "$*" >> {args_log}
+    printf '%s\\n' "$*" >> {args_log.as_posix()}
 fi
 exit 0
 """,

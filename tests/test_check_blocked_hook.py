@@ -25,6 +25,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _hook_env import hook_path
 from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
@@ -88,7 +89,7 @@ def run_hook(
     payload = json.dumps(
         {"tool_name": "Edit", "tool_input": {"file_path": str(target)}, "file_path": str(target)}
     )
-    env_path = f"{path}:/usr/bin:/bin" if path else "/usr/bin:/bin"
+    env_path = hook_path(path) if path else hook_path()
     proc = subprocess.run(
         [BASH, str(HOOK)],
         input=payload,
@@ -272,7 +273,7 @@ class TestF013EnforcementIdentity:
             timeout=15,
             cwd=str(root),
             env={
-                "PATH": f"{otaman_stub_bin}:/usr/bin:/bin",
+                "PATH": hook_path(otaman_stub_bin),
                 "HOME": str(root),
                 "OTAMAN_AGENT": "someone-else",
             },

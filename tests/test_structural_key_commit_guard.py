@@ -25,6 +25,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _hook_env import hook_path
 from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
@@ -48,7 +49,7 @@ def meta(tmp_path):
     (root / ".agents" / "ownership.json").write_text(
         json.dumps({"project": "test", "repos": []}, indent=2), encoding="utf-8"
     )
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(root), "GIT_CONFIG_GLOBAL": str(tmp_path / "gc")}
+    env = {"PATH": hook_path(), "HOME": str(root), "GIT_CONFIG_GLOBAL": str(tmp_path / "gc")}
 
     def git(*args):
         subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, env=env)
@@ -74,9 +75,10 @@ def _commit_attempt(meta, otaman_bin: str | None = None) -> dict | None:
 
     payload = json.dumps({"tool_name": "Bash", "command": "git commit -m x"})
     env = dict(meta["env"])
+    dirs = [Path(sys.executable).parent]
     if otaman_bin:
-        env["PATH"] = f"{otaman_bin}:{env['PATH']}"
-    env["PATH"] = f"{Path(sys.executable).parent}:{env['PATH']}"
+        dirs.insert(0, otaman_bin)
+    env["PATH"] = hook_path(*dirs)
     env["PYTHONPATH"] = str(REPO / "src")
     proc = subprocess.run(
         [BASH, str(HOOK)],
@@ -246,13 +248,11 @@ class TestItFailsOpenWhenItCannotTell:
     def test_a_non_git_directory_is_not_guessed_at(self, meta):
         """`git rev-parse` fails, so there is no staged diff to analyse and
         nothing to have an opinion about."""
-        import shutil as _shutil
-
         (meta["root"] / "platform.yaml").write_text(
             WITH_REPOS.format(owner="someone-else"), encoding="utf-8"
         )
         meta["git"]("add", "platform.yaml")
-        _shutil.rmtree(meta["root"] / ".git")
+        (meta["root"] / ".git").rename(meta["root"] / "not-git")
         assert _commit_attempt(meta) is None
 
     def test_platform_yaml_not_staged_is_not_analysed(self, meta):

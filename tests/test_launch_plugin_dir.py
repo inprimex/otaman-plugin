@@ -45,6 +45,11 @@ def _make_root_with_plugin_dir(
     return root
 
 
+def _shell_quoted(path: Path) -> str:
+    """How the launcher's `printf %q` writes *path*: backslashes doubled."""
+    return str(path).replace("\\", "\\\\")
+
+
 class TestTmuxFleetThreadsPluginDir:
     def test_plugin_dir_reaches_send_keys(self, tmp_path):
         plugin_tree = tmp_path / "otaman-plugin-tree"
@@ -57,7 +62,7 @@ class TestTmuxFleetThreadsPluginDir:
         r = _run_launcher(root, bindir, "--shell", "tmux", "--no-runner")
         assert r.returncode == 0, r.stderr
         log = tmux_log.read_text()
-        assert f"--plugin-dir {plugin_tree}" in log
+        assert f"--plugin-dir {_shell_quoted(plugin_tree)}" in log
 
     def test_unset_plugin_dir_omits_the_flag(self, tmp_path):
         root = _make_root_with_plugin_dir(tmp_path, plugin_dir=None)
@@ -92,7 +97,7 @@ class TestBashModeThreadsPluginDir:
         bindir = _make_bindir(tmp_path, args_log=args_log, with_tmux=False)
         r = _run_launcher(root, bindir)
         assert r.returncode == 0, r.stderr
-        assert f"--plugin-dir {plugin_tree}" in args_log.read_text()
+        assert f"--plugin-dir {_shell_quoted(plugin_tree)}" in args_log.read_text()
 
     def test_passive_mirror_fallback_carries_plugin_dir(self, tmp_path):
         """No-tmux path (task 1.4): when acting-lock refuses (held), the
@@ -114,7 +119,7 @@ class TestBashModeThreadsPluginDir:
             bindir / "otaman",
             f"""#!/usr/bin/env bash
 if [[ "$1" == "acting-lock" && "$2" == "run" ]]; then
-    printf '%s\\n' "$*" >> {args_log}
+    printf '%s\\n' "$*" >> {args_log.as_posix()}
     exit 2
 fi
 if [[ "$1" == "acting-lock" && "$2" == "probe" ]]; then
@@ -124,7 +129,10 @@ fi
 exit 0
 """,
         )
-        _write_exec(bindir / "claude", f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> {exec_log}\n')
+        _write_exec(
+            bindir / "claude",
+            f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> {exec_log.as_posix()}\n',
+        )
         r = _run_launcher(root, bindir)
         # `exec claude ...` replaces the launcher process, so the final exit
         # code is the fake claude's (0), not the acting-lock refusal (2).

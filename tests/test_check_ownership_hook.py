@@ -22,11 +22,13 @@ Runs the real shell hook via subprocess against a fixture otaman project.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from _hook_env import hook_path
 from posix_shell import BASH
 
 REPO = Path(__file__).parent.parent
@@ -83,7 +85,7 @@ def run_bash(project, command: str, path=None) -> tuple[int, dict | None]:
 
 def _run(project, payload: str, path=None) -> tuple[int, dict | None]:
     root = project["root"]
-    env_path = f"{path}:/usr/bin:/bin" if path else "/usr/bin:/bin"
+    env_path = hook_path(path) if path else hook_path()
     proc = subprocess.run(
         [BASH, str(HOOK)],
         input=payload,
@@ -217,7 +219,7 @@ class TestF013EnforcementIdentity:
         # .otaman marker (test-agent) must win — the write is still denied.
         root = project["root"]
         proc_env = {
-            "PATH": f"{otaman_stub_bin}:/usr/bin:/bin",
+            "PATH": hook_path(otaman_stub_bin),
             "HOME": str(root),
             "OTAMAN_AGENT": "other-agent",
         }
@@ -274,6 +276,7 @@ class TestTheStubRunsTheTestInterpreter:
     control an identity to enforce with.
     """
 
+    @pytest.mark.skipif(os.name == "nt", reason="Windows runs the stub through a bash wrapper")
     def test_stub_shebang_is_absolute_not_a_path_lookup(self, otaman_stub_bin):
         shebang = (otaman_stub_bin / "otaman").read_text(encoding="utf-8").splitlines()[0]
         assert shebang.startswith("#!/"), shebang
@@ -287,13 +290,14 @@ class TestTheStubRunsTheTestInterpreter:
     def test_the_stub_actually_resolves_an_identity(self, project, otaman_stub_bin):
         """The assertion the 13 failures were really making, stated directly:
         if this fails, no deny test below can mean anything."""
+        prefix = [BASH] if os.name == "nt" else []  # Windows cannot start a script directly
         proc = subprocess.run(
-            [str(otaman_stub_bin / "otaman"), "whoami", "--resolve-only"],
+            [*prefix, str(otaman_stub_bin / "otaman"), "whoami", "--resolve-only"],
             capture_output=True,
             text=True,
             timeout=15,
             cwd=str(project["root"]),
-            env={"PATH": "/usr/bin:/bin", "HOME": str(project["root"])},
+            env={"PATH": hook_path(), "HOME": str(project["root"])},
         )
         assert proc.returncode == 0, f"stub could not resolve identity: {proc.stderr}"
         assert proc.stdout.strip() == AGENT, proc.stdout

@@ -509,5 +509,57 @@ resolve_otaman_python() {
     return 1
 }
 
+# --- Comparable paths (Windows) ---------------------------------------------
+#
+# The guards decide by prefix: is this target inside that repo? On Linux and
+# macOS `cd && pwd` gives one spelling per directory, so the strings compare.
+# On Windows one directory has several: `C:\x`, `C:/x`, `/c/x`, `/tmp/x` for
+# %TEMP%, and any letter case. A guard comparing raw strings allows the write.
+#
+# path_key prints the spelling to COMPARE (not to show): `c:/x/y` on Windows,
+# the input unchanged elsewhere. A path that does not exist yet is keyed from
+# its nearest existing parent, because a write may create folders.
+_on_windows() {
+    case "${OSTYPE:-}" in
+        msys*|cygwin*|win32*) return 0 ;;
+    esac
+    return 1
+}
 
+path_key() {
+    local p="$1"
+    if ! _on_windows; then
+        printf '%s' "$p"
+        return 0
+    fi
 
+    # `\\` first: hooks read JSON text, where one backslash is written twice.
+    p="${p//\\\\//}"
+    p="${p//\\//}"
+    [[ "$p" == /* || "$p" == [A-Za-z]:/* ]] || p="$(pwd -W)/$p"
+
+    # Resolve `.` and `..` as text: `new/../../other` must not look like `new`.
+    local part out="" lead="" IFS=/
+    [[ "$p" == /* ]] && lead="/"
+    set -f
+    for part in $p; do
+        case "$part" in
+            ''|.) ;;
+            ..) if [[ "$out" == */* ]]; then out="${out%/*}"; else out=""; fi ;;
+            *) out="${out:+$out/}$part" ;;
+        esac
+    done
+    set +f
+    p="$lead$out"
+
+    local base="$p" rest="" real
+    while [[ -n "$base" && ! -d "$base/" ]]; do
+        rest="/${base##*/}$rest"
+        [[ "$base" == */* ]] || break
+        base="${base%/*}"
+    done
+    if real="$(cd "${base:-/}/" 2>/dev/null && pwd -W)"; then
+        p="${real%/}$rest"
+    fi
+    printf '%s' "$p" | tr '[:upper:]' '[:lower:]'
+}

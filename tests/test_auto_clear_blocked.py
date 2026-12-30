@@ -150,7 +150,7 @@ class TestAutoTombstoneBlocked:
         assert result[0]["agent"] == "plugin-agent"
         assert result[0]["title"] == "foo bar"
         assert result[0]["reason"] == "approved"
-        text = (project / ".agents" / "blocked" / "plugin-agent.md").read_text()
+        text = (project / ".agents" / "blocked" / "plugin-agent.md").read_text(encoding="utf-8")
         assert "<!-- ## Blocked: foo bar" in text
         assert "— approved -->" in text
         # The line-leading `^## Blocked:` no longer appears active
@@ -169,7 +169,7 @@ class TestAutoTombstoneBlocked:
             f"Original proposal {stem} rejected",
         )
         assert result[0]["reason"] == "rejected"
-        text = (project / ".agents" / "blocked" / "plugin-agent.md").read_text()
+        text = (project / ".agents" / "blocked" / "plugin-agent.md").read_text(encoding="utf-8")
         assert "— rejected -->" in text
 
     # c) task-assignment fallback tombstones if entry still present
@@ -199,25 +199,25 @@ class TestAutoTombstoneBlocked:
         # First call tombstones
         first = auto_tombstone_blocked(project, "spec-change-approved", stem)
         assert len(first) == 1
-        before = path.read_text()
+        before = path.read_text(encoding="utf-8")
         # Second call should be a no-op
         second = auto_tombstone_blocked(project, "spec-change-approved", stem)
         assert second == []
-        assert path.read_text() == before
+        assert path.read_text(encoding="utf-8") == before
 
     # e) no-match leaves file unchanged
     def test_no_match_leaves_file_unchanged(self, project):
         stem = "20260610T161500-plugin-agent-to-human-spec-change-request"
         path = project / ".agents" / "blocked" / "plugin-agent.md"
         _write_blocked(path, {"title": "thing", "stem": stem, "change": "thing"})
-        before = path.read_text()
+        before = path.read_text(encoding="utf-8")
         result = auto_tombstone_blocked(
             project,
             "spec-change-approved",
             "Original proposal 20260610T161500-other-agent-to-human-spec-change-request approved",
         )
         assert result == []
-        assert path.read_text() == before
+        assert path.read_text(encoding="utf-8") == before
 
     # f) entry without Change: field skipped silently on task-assignment
     def test_missing_change_field_skipped_on_task_assignment(self, project):
@@ -234,7 +234,7 @@ class TestAutoTombstoneBlocked:
             ),
             encoding="utf-8",
         )
-        before = path.read_text()
+        before = path.read_text(encoding="utf-8")
         result = auto_tombstone_blocked(
             project,
             "task-assignment",
@@ -242,7 +242,7 @@ class TestAutoTombstoneBlocked:
             change_name="legacy",
         )
         assert result == []
-        assert path.read_text() == before
+        assert path.read_text(encoding="utf-8") == before
 
     # g) multi-agent — only the matching one is updated
     def test_multi_agent_only_matching_updated(self, project):
@@ -257,12 +257,12 @@ class TestAutoTombstoneBlocked:
             cli_path,
             {"title": "other", "stem": other_stem, "change": "other"},
         )
-        before_cli = cli_path.read_text()
+        before_cli = cli_path.read_text(encoding="utf-8")
         result = auto_tombstone_blocked(project, "spec-change-approved", match_stem)
         assert len(result) == 1
         assert result[0]["agent"] == "plugin-agent"
         # cli-agent's file untouched
-        assert cli_path.read_text() == before_cli
+        assert cli_path.read_text(encoding="utf-8") == before_cli
 
 
 # ---------------------------------------------------------------------------
@@ -317,7 +317,7 @@ def test_full_propose_approve_tombstone_lifecycle(integration_workspace):
 
     blocked_file = integration_workspace["otaman"] / ".agents" / "blocked" / "plugin-agent.md"
     assert blocked_file.is_file()
-    pre = blocked_file.read_text()
+    pre = blocked_file.read_text(encoding="utf-8")
     assert "## Blocked: my new feature" in pre
 
     approval_body = (
@@ -330,7 +330,7 @@ def test_full_propose_approve_tombstone_lifecycle(integration_workspace):
     assert len(tombstoned) == 1
     assert tombstoned[0]["agent"] == "plugin-agent"
 
-    post = blocked_file.read_text()
+    post = blocked_file.read_text(encoding="utf-8")
     # Line-leading active header is gone (would be matched by check-blocked.sh)
     assert "\n## Blocked: my new feature" not in post
     # Tombstone wrapper + reason trailer present
@@ -369,7 +369,7 @@ def test_task_assignment_uses_change_field(integration_workspace):
         **_SCR_SECTIONS,
     )
     blocked_file = integration_workspace["otaman"] / ".agents" / "blocked" / "plugin-agent.md"
-    assert "## Blocked: another feature" in blocked_file.read_text()
+    assert "## Blocked: another feature" in blocked_file.read_text(encoding="utf-8")
 
     send_result = otaman_send.fn(
         cwd=str(integration_workspace["human"]),
@@ -382,7 +382,7 @@ def test_task_assignment_uses_change_field(integration_workspace):
     )
     assert "auto_tombstoned" in send_result
     assert send_result["auto_tombstoned"][0]["reason"] == "task-assigned"
-    text = blocked_file.read_text()
+    text = blocked_file.read_text(encoding="utf-8")
     assert "\n## Blocked: another feature" not in text
     assert "— task-assigned -->" in text
 
@@ -400,7 +400,7 @@ def test_change_field_written_to_outgoing_frontmatter(integration_workspace):
     )
     bus = integration_workspace["otaman"] / ".agents" / "bus" / "active"
     msg_file = bus / f"{result['stem']}.md"
-    text = msg_file.read_text()
+    text = msg_file.read_text(encoding="utf-8")
     assert "change: some-change-name" in text
 
 
@@ -429,7 +429,7 @@ def test_task_complete_uses_change_field(integration_workspace):
     )
     assert send_result["auto_tombstoned"][0]["agent"] == "cli-agent"
     assert send_result["auto_tombstoned"][0]["reason"] == "task-completed"
-    text = other_blocked.read_text()
+    text = other_blocked.read_text(encoding="utf-8")
     assert "— task-completed -->" in text
 
 
@@ -470,7 +470,7 @@ def test_otaman_complete_stamps_change_so_cross_agent_sweep_fires(
     )
     assert result["bus_message"]["sent"] is True
     assert result["bus_message"]["auto_tombstoned"][0]["agent"] == "cli-agent"
-    assert other_blocked.read_text().count("— task-completed -->") == 1
+    assert other_blocked.read_text(encoding="utf-8").count("— task-completed -->") == 1
 
 
 # ---------------------------------------------------------------------------
@@ -488,7 +488,7 @@ class TestSweepArchivedBlocked:
         result = sweep_archived_blocked(project, {"long-gone-change"})
         assert len(result) == 1
         assert result[0]["reason"] == "change archived"
-        text = (project / ".agents" / "blocked" / "plugin-agent.md").read_text()
+        text = (project / ".agents" / "blocked" / "plugin-agent.md").read_text(encoding="utf-8")
         assert "— change archived -->" in text
 
     def test_empty_archived_set_is_a_noop(self, project):
@@ -501,9 +501,9 @@ class TestSweepArchivedBlocked:
     def test_non_matching_change_left_alone(self, project):
         path = project / ".agents" / "blocked" / "plugin-agent.md"
         _write_blocked(path, {"title": "t", "stem": "x", "change": "still-active"})
-        before = path.read_text()
+        before = path.read_text(encoding="utf-8")
         assert sweep_archived_blocked(project, {"some-other-change"}) == []
-        assert path.read_text() == before
+        assert path.read_text(encoding="utf-8") == before
 
 
 class TestArchivedChangeNames:

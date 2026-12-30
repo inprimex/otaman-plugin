@@ -14,6 +14,7 @@ otaman_plugin.servers.<name>` starts without ImportError there.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -54,7 +55,7 @@ def fresh_venv_python(tmp_path_factory, wheel_path):
     subprocess.run(
         ["uv", "venv", str(venv_dir)], check=True, capture_output=True, text=True, timeout=60
     )
-    python = venv_dir / "bin" / "python"
+    python = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     subprocess.run(
         ["uv", "pip", "install", "--python", str(python), str(wheel_path), str(CORE_ROOT)],
         check=True,

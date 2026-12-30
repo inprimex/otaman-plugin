@@ -100,6 +100,7 @@ _flush_entry() {
 }
 
 while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"  # a file saved with Windows line endings
     if [[ "$line" == '## Blocked: '* ]]; then
         _flush_entry
         _cur_title="${line#'## Blocked: '}"
@@ -129,7 +130,7 @@ _flush_entry
 BLOCKED_RESOLVER="$SCRIPT_DIR/blocked_resolve.py"
 CHANGES_DIR=""
 SPECS_REL="$(sed -n '/^specs:/,/^[^[:space:]]/s/^[[:space:]]*path:[[:space:]]*\(.*\)$/\1/p' \
-    "$PROJECT_ROOT/platform.yaml" 2>/dev/null | head -1)"
+    "$PROJECT_ROOT/platform.yaml" 2>/dev/null | head -1 | tr -d '\r')"
 SPECS_REL="${SPECS_REL%\"}"; SPECS_REL="${SPECS_REL#\"}"
 [[ -n "$SPECS_REL" ]] && CHANGES_DIR="$PROJECT_ROOT/$SPECS_REL/openspec/changes"
 
@@ -192,6 +193,7 @@ if [[ -d "$(dirname "$TARGET_PATH" 2>/dev/null)" ]]; then
     TARGET_PATH="$(cd "$(dirname "$TARGET_PATH")" 2>/dev/null && pwd)/$(basename "$TARGET_PATH")" || true
 fi
 TARGET_PATH="${TARGET_PATH%/}"
+TARGET_PATH="$(path_key "$TARGET_PATH")"
 
 # --- Is the target inside a repo THIS agent owns? --------------------------
 OWNERSHIP_FILE="$PROJECT_ROOT/.agents/ownership.json"
@@ -213,7 +215,7 @@ for idx in "${!PATHS_ARR[@]}"; do
     REPO_REL="${PATHS_ARR[$idx]}"
     REPO_OWNER="${OWNERS_ARR[$idx]:-}"
     [[ -n "$REPO_REL" && "$REPO_OWNER" == "$AGENT" ]] || continue
-    REPO_ABS="$(cd "$PROJECT_ROOT/$REPO_REL" 2>/dev/null && pwd)" || continue
+    REPO_ABS="$(cd "$PROJECT_ROOT/$REPO_REL" 2>/dev/null && path_key "$(pwd)")" || continue
     if [[ "$TARGET_PATH" == "$REPO_ABS"/* || "$TARGET_PATH" == "$REPO_ABS" ]]; then
         IN_OWNED_REPO=1
         break

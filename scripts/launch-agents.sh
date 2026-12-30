@@ -653,10 +653,10 @@ case "$SHELL_MODE" in
                 echo "runner: spawning via http://${_host}:${_port} (human=${_human:-<unset>})" >&2
                 # Build the repo list using same Python parse as the local path
                 _repo_rows=()
-                while IFS= read -r _row; do _repo_rows+=("$_row"); done < <(
-                    ${PYTHON} - <<EOF
-import yaml, pathlib
-root = pathlib.Path("$MAESTRO_ROOT")
+                while IFS= read -r _row; do _row="${_row%$'\r'}"; _repo_rows+=("$_row"); done < <(
+                    ${PYTHON} - "$MAESTRO_ROOT" <<EOF
+import sys, yaml, pathlib
+root = pathlib.Path(sys.argv[1])
 with open(root / "platform.yaml", encoding="utf-8") as f:
     cfg = yaml.safe_load(f) or {}
 for r in cfg.get("repos", []) or []:
@@ -708,9 +708,9 @@ EOF
         fi
         # Read top-level `project:` field from platform.yaml. Session names
         # are constructed as "${project}:${owner}" per fix-launcher-tmux-session-naming.
-        project=$(${PYTHON} - <<EOF
-import yaml, pathlib
-root = pathlib.Path("$MAESTRO_ROOT")
+        project=$(${PYTHON} - "$MAESTRO_ROOT" <<EOF
+import sys, yaml, pathlib
+root = pathlib.Path(sys.argv[1])
 with open(root / "platform.yaml", encoding="utf-8") as f:
     cfg = yaml.safe_load(f) or {}
 print(cfg.get("project", "otaman"))
@@ -722,10 +722,10 @@ EOF
         # `owner` falls back to `name` when absent (with no warning here — the
         # PS1 launcher emits the warning; bash trusts the YAML).
         repo_paths=()
-        while IFS= read -r _row; do repo_paths+=("$_row"); done < <(
-            ${PYTHON} - <<EOF
+        while IFS= read -r _row; do _row="${_row%$'\r'}"; repo_paths+=("$_row"); done < <(
+            ${PYTHON} - "$MAESTRO_ROOT" <<EOF
 import sys, yaml, pathlib
-root = pathlib.Path("$MAESTRO_ROOT")
+root = pathlib.Path(sys.argv[1])
 with open(root / "platform.yaml", encoding="utf-8") as f:
     cfg = yaml.safe_load(f) or {}
 for r in cfg.get("repos", []) or []:

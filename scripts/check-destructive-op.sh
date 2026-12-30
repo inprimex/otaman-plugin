@@ -56,7 +56,8 @@ json_get() {
 }
 
 TOOL_NAME="$(json_get "$INPUT" "tool_name")"
-[[ "$TOOL_NAME" == "Bash" ]] || exit 0
+# PowerShell runs the same git and gh commands; on Windows it is the main shell.
+[[ "$TOOL_NAME" == "Bash" || "$TOOL_NAME" == "PowerShell" ]] || exit 0
 
 COMMAND="$(json_get "$INPUT" "command")"
 [[ -n "$COMMAND" ]] || exit 0
@@ -210,6 +211,7 @@ fi
 LOCAL_PATTERNS=".claude/destructive-op-patterns.local"
 if [[ -f "$LOCAL_PATTERNS" ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"  # a file saved with Windows line endings
         [[ -z "$line" || "$line" == \#* ]] && continue
         local_class="${line%%:*}"
         local_pattern="${line#*:}"
