@@ -27,6 +27,9 @@
 #       --background        Force background acting mode. Background launches
 #                           never preempt; a held identity refuses (exit 2).
 #                           Default (neither flag): inferred from a TTY.
+#       --no-console        With --shell tmux: do not open the human's console
+#                           (`otaman -i`) this time. `launch.include_console:
+#                           false` in launch-settings.yaml turns it off for good.
 #   -h, --help              Show this help
 #
 # EXAMPLES
@@ -200,6 +203,7 @@ FORCE_MODE=""
 # task 4.2). `--no-runner` opts out for direct tmux spawn. The legacy
 # `--via-runner` flag remains accepted as a no-op for back-compat.
 VIA_RUNNER=1
+NO_CONSOLE=0
 EXTRA_ARGS=()
 
 usage() {
@@ -234,6 +238,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --no-runner)
             VIA_RUNNER=0
+            shift
+            ;;
+        --no-console)
+            NO_CONSOLE=1
             shift
             ;;
         --interactive)
@@ -388,6 +396,35 @@ ACTING_PREEMPT_FLAG=""
 [[ "$ACTING_MODE" == "interactive" ]] && ACTING_PREEMPT_FLAG="--preempt"
 
 # ------------------------------------------------------------------
+# The human's console (human-seat-by-default). It opens with the whole fleet
+# only: not for one repo, not without a terminal.
+
+console_wanted() {
+    [[ "$SHELL_MODE" == "tmux" && -z "$REPO_FILTER" && "$NO_CONSOLE" -eq 0 ]] \
+        && [[ "${OTAMAN_LAUNCH_CONSOLE:-default}" != "off" ]] \
+        && [[ -t 0 && -t 1 ]]
+}
+
+# `otaman console seat` puts it on the human's private tmux server, never on the
+# agents' one. A console that does not open fails the launch only when
+# `include_console: true` asked for it.
+seat_human_console() {
+    console_wanted || return 0
+    echo "" >&2
+    echo "Seating the human console…" >&2
+    if (cd "$MAESTRO_ROOT" && otaman console seat) >&2; then
+        echo "  Go to it from another terminal: otaman -i" >&2
+        if [[ -z "${OTAMAN_HUMAN:-}" ]]; then
+            echo "  Decisions will be marked unverified until you run: otaman human enroll" >&2
+        fi
+        return 0
+    fi
+    echo "  the console did not open — the reason is above. Open it by hand:" >&2
+    echo "  cd $MAESTRO_ROOT && otaman -i" >&2
+    [[ "${OTAMAN_LAUNCH_CONSOLE:-default}" != "on" ]]
+}
+
+# ------------------------------------------------------------------
 # --list-repos shortcut
 
 if [[ "$LIST_REPOS" -eq 1 ]]; then
@@ -432,6 +469,9 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
             ;;
         tmux)
             echo "would spawn tmux windows for repos: $REPOS_CSV" >&2
+            if console_wanted; then
+                echo "would open the human's console: otaman console seat" >&2
+            fi
             ;;
         print)
             echo "would print exec-line wrapping 'otaman acting-lock run --mode ${ACTING_MODE}' for sourcing" >&2
@@ -686,6 +726,7 @@ EOF
                 done
                 if [[ "$VIA_RUNNER" -eq 1 && -n "$_session_first" ]]; then
                     echo "" >&2
+                    seat_human_console || exit 1
                     echo "attaching to first session: $_session_first" >&2
                     # F072: attach via argv — never eval runner-supplied text.
                     # runner_spawn_one already validated the session-name
@@ -801,6 +842,7 @@ EOF
             [[ -z "$first_session" ]] && first_session="$session"
         done
 
+        seat_human_console || exit 1
         if [[ -n "${TMUX:-}" ]]; then
             tmux switch-client -t "=${first_session}"
         else

@@ -38,6 +38,7 @@ param(
     [switch]$Restart,             # Kill then re-launch (combination of -Close + normal launch)
     [switch]$Yes,                 # Skip confirmation prompts (for -Close / -Restart automation)
     [switch]$ViaRunner,           # Deprecated no-op (runner is now the default in tmux mode per auto-session-spawn-implementation task 4.3). Kept for back-compat.
+    [switch]$NoConsole,           # Do not open the human's console (`otaman -i`) this time. `launch.include_console: false` in launch-settings.yaml turns it off for good.
     [switch]$NoRunner,            # Skip otaman-runner; spawn wt.exe tabs directly. Use when the runner daemon isn't installed or for offline dev.
     [switch]$AllowDirectFallback  # Required to degrade to direct SSH when a *configured* runner (runner_uri or ~/.otaman/runner.endpoint) is unreachable. Not required when no runner is configured at all -- that path degrades quietly as before. Per runner-endpoint-discovery/spec.md.
 )
@@ -493,10 +494,16 @@ function Read-SettingsFile {
                 $currentAcct = $null
                 continue
             }
-            $section = ''
+            $section = if ($key -eq 'launch') { 'launch' } else { '' }
             $currentConn = $null
             $currentAcct = $null
             if ($val) { $top[$key] = $val.Trim('"').Trim("'") }
+            continue
+        }
+
+        # The one field of `launch:` this launcher reads.
+        if ($section -eq 'launch' -and $line -match '^\s+include_console:\s*["'']?(\w+)') {
+            $top['include_console'] = $Matches[1]
             continue
         }
 
@@ -557,6 +564,11 @@ function Save-SettingsFile {
     $lines += ""
     if ($Top['active_connection']) {
         $lines += "active_connection: `"$($Top['active_connection'])`""
+        $lines += ""
+    }
+    if ($Top['include_console']) {
+        $lines += "launch:"
+        $lines += "  include_console: $($Top['include_console'])"
         $lines += ""
     }
     $lines += "connections:"
@@ -1677,6 +1689,52 @@ function Build-SshCommand {
     }
 }
 
+# `on`, `off` or `default`. Default opens the console too, but failing to open
+# it then does not fail the launch: nobody asked for it.
+function Get-ConsoleSetting {
+    param($Settings)
+    $value = if ($Settings) { $Settings.Top['include_console'] } else { $null }
+    if (-not $value) { return 'default' }
+    if ($value -in @('false', 'no', 'off', '0')) { return 'off' }
+    return 'on'
+}
+
+# How to open the human's console next to the agents: the same shape that
+# Build-SshCommand returns. Throws with the reason when it cannot.
+#
+# It must stay OUT of Wrap-WithTmux. That is the agents' tmux server, and
+# `otaman -i` refuses to run there. From a plain SSH shell it makes its own
+# private server and re-attaches to it, so a dropped connection loses nothing.
+function Get-HumanConsole {
+    param([string]$LaunchShell, [hashtable]$Settings, [string]$Target, [string]$LocalRoot, [string]$Distro)
+    $notEnrolled = 'Decisions will be marked unverified until you run: otaman human enroll'
+    if ($LaunchShell -eq 'ssh') {
+        $root = $Settings['ssh_remote_root']
+        if (-not $root) { throw "the connection has no ssh_remote_root" }
+        $plain = $Settings.Clone()
+        $plain['reliability'] = 'none'
+        # No `$` here: this string is parsed by PowerShell once more on its way.
+        $command = 'otaman -i'
+        if (-not $plain['ssh_client'] -or $plain['ssh_client'] -eq 'ssh') {
+            $command = "printenv OTAMAN_HUMAN >/dev/null || echo $notEnrolled; otaman -i"
+        }
+        # A login shell, so that ~/.local/bin is on PATH.
+        $result = Build-SshCommand -Host_ $Target -RemotePath $root -Commands @("bash -lc '$command'") -Settings $plain
+        if (-not $result) { throw "SSH is not configured" }
+        return $result
+    }
+    if (-not $env:OTAMAN_HUMAN) { Write-Host "  $notEnrolled" -ForegroundColor DarkGray }
+    if ($LaunchShell -eq 'wsl') {
+        $wslRoot = ConvertTo-WslPath $LocalRoot
+        return @{ type = 'wt-tab'; args = "wsl.exe -d $Distro -- bash -ic `"cd '$wslRoot' && otaman -i`"" }
+    }
+    if (-not (Get-Command otaman -ErrorAction SilentlyContinue)) { throw "otaman is not on PATH" }
+    $LocalRoot = (Resolve-Path -LiteralPath $LocalRoot -ErrorAction Stop).ProviderPath
+    $command = "Set-Location -LiteralPath '$($LocalRoot.Replace("'", "''"))'; otaman -i"
+    $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
+    return @{ type = 'wt-tab'; args = "powershell.exe -NoExit -EncodedCommand $encoded" }
+}
+
 # ============================================================
 # Main
 # ============================================================
@@ -1982,6 +2040,7 @@ while ($true) {
             continue
         }
         if ($launchable.Count -eq 0) { Write-Err "No repos selected"; exit 1 }
+        $limitedLaunch = $true
         Write-Ok "Custom: $($launchable.Count) agents"
     } elseif ($Profile -and $profiles.ContainsKey($Profile)) {
         $p = $profiles[$Profile]
@@ -1996,6 +2055,7 @@ while ($true) {
             Write-Host ($resolved.Disabled -join ", ") -ForegroundColor DarkGray
         }
         if (-not (Is-AllRepos $p.repos)) {
+            $limitedLaunch = $true
             $profileRepos = $p.repos
             $launchable = @($launchable | Where-Object { $profileRepos -contains $_.name })
         }
@@ -2156,6 +2216,16 @@ if (-not $DryRun) {
     }
 }
 
+# Whether the human's console opens (human-seat-by-default D3). Never with a
+# launch limited to chosen agents, nor with -Restart: those touch agents only.
+# Never without a terminal either, except that a preview always shows it.
+$consoleSetting = Get-ConsoleSetting $settings
+$openConsole = -not ($NoConsole -or $Restart -or $limitedLaunch -or $Filter.Count -gt 0 -or $consoleSetting -eq 'off')
+if ($openConsole -and -not $DryRun -and ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected)) {
+    $openConsole = $false
+}
+$consoleFailed = $false
+
 # Build launch specs
 $consoleColors = @("Blue","Green","Cyan","Magenta","Yellow","DarkCyan","DarkGreen","DarkMagenta","DarkYellow","Red")
 Write-Step "Building $($valid.Count) sessions"
@@ -2198,6 +2268,7 @@ if (-not $NoRunner) {
             $rAgent = if ($repo.owner) { $repo.owner } else { $repo.name }
             Write-Host "  would spawn $rAgent@$($repo.name) via runner ${scheme}://$($endpoint.Host):$($endpoint.Port)" -ForegroundColor DarkGray
         }
+        if ($openConsole) { Write-Host "  would open the human's console: otaman -i" -ForegroundColor DarkGray }
         exit 0
     }
 
@@ -2409,6 +2480,25 @@ for ($i = 0; $i -lt $valid.Count; $i++) {
 }
 }  # end if (-not $useRunnerTabs) — B-41
 
+if ($openConsole -and ($wtTabs.Count -gt 0 -or $separateWindows.Count -gt 0)) {
+    $consoleShell = $valid[0].launch_shell
+    $consoleRoot = if ($activeConn['local_root']) { $activeConn['local_root'] } else { "$cfgParent" }
+    try {
+        $human = Get-HumanConsole -LaunchShell $consoleShell -Settings $activeConn -Target $SshHost -LocalRoot $consoleRoot -Distro $effectiveWslDistro
+        if ($human.type -eq 'wt-tab') {
+            $wtTabs += "--title `"Human`" --suppressApplicationTitle --tabColor `"#FFFFFF`" $($human.args)"
+        } else {
+            $separateWindows += @{ title = 'Human'; exe = $human.exe; args = $human.args; remoteCmd = $human.remoteCmd; color = '#FFFFFF' }
+        }
+        Write-Host "  $([char]0x25CF) Human" -NoNewline -ForegroundColor White
+        Write-Host " (otaman -i)" -ForegroundColor DarkGray
+    } catch {
+        $consoleFailed = $true
+        Write-Warn "The human's console does not open: $($_.Exception.Message)"
+        Write-Host "       Open it by hand: run 'otaman -i' in the program folder$(if ($consoleShell -eq 'ssh') { ' on the server' })" -ForegroundColor DarkGray
+    }
+}
+
 # Launch Windows Terminal tabs
 if ($wtTabs.Count -gt 0) {
     $wtCmd = "wt.exe new-tab $($wtTabs[0])"
@@ -2477,3 +2567,4 @@ if ($wtTabs.Count -eq 0 -and $separateWindows.Count -eq 0) {
 }
 
 Write-Host ""
+if ($consoleFailed -and $consoleSetting -eq 'on') { exit 1 }
