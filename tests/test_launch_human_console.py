@@ -144,6 +144,24 @@ def test_ps1_console_table(exe, tmp_path, include_console, args, terminal, human
 
 @windows_only
 @each_powershell
+@pytest.mark.parametrize(
+    ("repos", "human"),
+    [("all", True), ("[demo-api, demo-web]", True), ("[demo-api]", False)],
+)
+def test_ps1_a_profile_that_names_every_agent_is_the_whole_fleet(
+    exe, tmp_path, monkeypatch, repos, human
+):
+    profiles = f"\nprofiles:\n  full:\n    description: demo\n    repos: {repos}\n"
+    monkeypatch.setitem(globals(), "PLATFORM", PLATFORM + profiles)
+    code, output, trace = _ps1(exe, tmp_path, "-Profile", "full")
+    assert code == 0, output
+    tabs = _tabs(trace)
+    assert ("Human" in tabs) is human, output
+    assert ("demo-web" in tabs) is human
+
+
+@windows_only
+@each_powershell
 def test_ps1_console_runs_on_the_server_outside_the_agents_tmux(exe, tmp_path):
     _code, _output, trace = _ps1(exe, tmp_path)
     tabs = _tabs(trace)

@@ -2055,9 +2055,11 @@ while ($true) {
             Write-Host ($resolved.Disabled -join ", ") -ForegroundColor DarkGray
         }
         if (-not (Is-AllRepos $p.repos)) {
-            $limitedLaunch = $true
             $profileRepos = $p.repos
-            $launchable = @($launchable | Where-Object { $profileRepos -contains $_.name })
+            $chosen = @($launchable | Where-Object { $profileRepos -contains $_.name })
+            # A profile that names every agent is still the whole fleet.
+            $limitedLaunch = $chosen.Count -lt $launchable.Count
+            $launchable = $chosen
         }
         Write-Ok "Profile '$Profile': $($launchable.Count) agents"
     } elseif ($Profile) { Write-Err "Unknown profile: $Profile"; exit 1 }
