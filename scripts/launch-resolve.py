@@ -78,6 +78,35 @@ def _resolve_extends(connections: dict[str, Any], name: str, depth: int = 0) -> 
     return conn
 
 
+def _load_optional(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    data = _load_yaml(path)
+    return data if isinstance(data, dict) else {}
+
+
+def console_setting(maestro_root: Path) -> str:
+    """``on``, ``off`` or ``default`` from ``launch.include_console``.
+
+    The same rule as ``otaman_cli.launch_profiles.console_setting``. Read from
+    this launcher's own settings file and from the ``launcher/`` folder that
+    `otaman init` generates, so one setting covers every launcher of a program.
+    """
+    value = None
+    for path in (
+        maestro_root / "launcher" / "launch-settings.yaml",
+        maestro_root / "launcher" / "launch-settings.local.yaml",
+        maestro_root / "launch-settings.yaml",
+    ):
+        block = _load_optional(path).get("launch")
+        if isinstance(block, dict) and block.get("include_console") is not None:
+            value = block["include_console"]
+    text = "" if value is None else str(value).strip().lower()
+    if not text:
+        return "default"
+    return "off" if text in {"false", "no", "off", "0"} else "on"
+
+
 def resolve(
     maestro_root: Path,
     connection_name: str | None,
@@ -188,6 +217,7 @@ def resolve(
         "secrets": secrets,
         "repos": repos,
         "plugin_dir": plugin_dir_expanded,
+        "console": console_setting(maestro_root),
         "warnings": warnings,
         "model": tier.model,
         "effort": tier.effort,
@@ -254,6 +284,8 @@ def emit_exports(state: dict[str, Any]) -> str:
         lines.append(f"export OTAMAN_PLUGIN_DIR={_bash_single_quote(state['plugin_dir'])}")
     for k, v in state["secrets"].items():
         lines.append(f"export {k}={_bash_single_quote(v)}")
+    if state.get("console"):
+        lines.append(f"export OTAMAN_LAUNCH_CONSOLE={_bash_single_quote(state['console'])}")
     lines.append(f"# repos: {','.join(state['repos'])}")
     return "\n".join(lines) + "\n"
 
