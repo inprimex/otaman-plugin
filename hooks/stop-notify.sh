@@ -18,16 +18,9 @@ PROJECT_ROOT="$(find_maestro_root 2>/dev/null)" || exit 0
 AFK_FILE="$PROJECT_ROOT/.otaman/afk"
 [[ -f "$AFK_FILE" ]] || exit 0
 
-# Pick Python (same logic as bridge-approval.sh).
-if command -v python3 >/dev/null 2>&1; then
-    PY="python3"
-elif command -v py >/dev/null 2>&1; then
-    PY="py -3"
-elif command -v python >/dev/null 2>&1; then
-    PY="python"
-else
-    exit 0
-fi
+# The helper lives in otaman-bridge.
+export PYTHONSAFEPATH=1
+PY="$(resolve_otaman_python "$HOOK_DIR/.." otaman_bridge.stop_notify)" || exit 0
 
-printf '%s' "$INPUT" | ${PY} "$HOOK_DIR/../scripts/stop_notify.py" || true
+printf '%s' "$INPUT" | "$PY" -m otaman_bridge.stop_notify || true
 exit 0

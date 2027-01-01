@@ -39,19 +39,29 @@ AFK_FILE="$PROJECT_ROOT/.otaman/afk"
 # Fast path: no AFK file → no opinion, native prompt.
 [[ -f "$AFK_FILE" ]] || exit 0
 
-# Slow path: AFK on. Delegate to Python for the daemon round-trip.
-# Pick the Python interpreter the rest of otaman uses.
-if command -v python3 >/dev/null 2>&1; then
-    PY="python3"
-elif command -v py >/dev/null 2>&1; then
-    PY="py -3"
-elif command -v python >/dev/null 2>&1; then
-    PY="python"
-else
-    # No interpreter → fail-safe exit.
-    echo "otaman bridge: no python interpreter on PATH; native prompt fallback" >&2
+# Slow path: AFK on. The helper lives in otaman-bridge, so ask for an
+# interpreter that can import it. None → no opinion, native prompt.
+export PYTHONSAFEPATH=1  # never import otaman_bridge from the session's folder
+PY="$(resolve_otaman_python "$HOOK_DIR/.." otaman_bridge.bridge_approval)" || {
+    echo "otaman bridge: AFK is on but no python can import otaman_bridge; native prompt" >&2
+    exit 0
+}
+
+OUTPUT="$(printf '%s' "$INPUT" | "$PY" -m otaman_bridge.bridge_approval)"
+STATUS=$?
+
+# Exit 2 is DENY to Claude Code, and python also exits 2 or 1 when it breaks.
+# Only a deny the helper actually wrote may deny.
+DENY='"permissionDecision"[[:space:]]*:[[:space:]]*"deny"'
+if [[ $STATUS -eq 2 && "$OUTPUT" =~ $DENY ]]; then
+    printf '%s\n' "$OUTPUT"
+    # On exit 2 Claude Code reads the reason from stderr.
+    printf 'otaman bridge: denied: %s\n' "$OUTPUT" >&2
+    exit 2
+fi
+if [[ $STATUS -eq 0 ]]; then
+    [[ -z "$OUTPUT" ]] || printf '%s\n' "$OUTPUT"
     exit 0
 fi
-
-# Pipe the original JSON input into the Python helper.
-printf '%s' "$INPUT" | ${PY} "$HOOK_DIR/../scripts/bridge_approval.py"
+echo "otaman bridge: helper failed (exit $STATUS); native prompt" >&2
+exit 0

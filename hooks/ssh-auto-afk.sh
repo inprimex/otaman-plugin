@@ -87,17 +87,9 @@ printf 'otaman: AFK auto-enabled (connection flagged unattended). '\
 
 # Best-effort Telegram notification — fires only if a daemon is up for
 # this account. Never fails the hook (background + redirected output).
-if command -v python3 >/dev/null 2>&1; then
-    _PY="python3"
-elif command -v py >/dev/null 2>&1; then
-    _PY="py -3"
-elif command -v python >/dev/null 2>&1; then
-    _PY="python"
-else
-    _PY=""
-fi
-if [[ -n "$_PY" ]]; then
-    ${_PY} "$HOOK_DIR/../scripts/afk.py" _send-event enabled \
+export PYTHONSAFEPATH=1
+if _PY="$(resolve_otaman_python "$HOOK_DIR/.." otaman_bridge.afk)"; then
+    "$_PY" -m otaman_bridge.afk _send-event enabled \
         --reason "launcher flagged this connection as unattended" \
         >/dev/null 2>&1 &
     disown 2>/dev/null || true
