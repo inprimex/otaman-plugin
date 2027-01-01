@@ -130,6 +130,14 @@ done < "$STATUS_FILE"
 
 [[ "$STATE" == "working" || "$STATE" == "waiting" ]] || exit 0
 
+# A wait recorded by waiting-set.sh is left alone. waiting-clear.sh runs beside
+# this hook, and rewriting what was read here could put `waiting` back.
+if [[ "$STATE" == "waiting" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" == "blocked_by: human"* ]] && exit 0
+    done < "$STATUS_FILE"
+fi
+
 # TZ=UTC0 is load-bearing, not decoration: bash's printf %()T formats in LOCAL
 # time, so a bare `printf '%(...Z)T'` stamps local time and mislabels it `Z`.
 # Caught live on this host (UTC+3): the hook wrote a stamp 3h in the FUTURE.
