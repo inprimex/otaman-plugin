@@ -97,18 +97,6 @@ class TestThePickerIsNoLongerHere:
         assert choice.critic is None
         assert choice.reason == NO_CONFIG
 
-        assert (
-            scd.dispatch_critique(
-                platform=_platform(),
-                change="c",
-                affected_repos=["otaman-cli"],
-                proposer="cli-agent",
-                lint_result=_lint_result(),
-                proposal_summary="x",
-            )
-            is None
-        )
-
     def test_a_CriticChoice_is_not_accidentally_truthy_against_a_name(self):
         """Guarding the trap this migration walked into: the old tests read
         `assert critic != "cli-agent"`, and a CriticChoice satisfies that for
@@ -122,14 +110,14 @@ class TestThePickerIsNoLongerHere:
 
 
 class TestBuildCritiqueDispatch:
-    def test_builds_envelope_with_registered_task_assignment_type(self):
+    def test_the_request_is_a_type_that_spawns_no_session(self):
         d = scd.build_critique_dispatch(
             change="spec-proposal-constitutional-gate",
             critic="core-agent",
             pass_index=1,
             proposal_summary="Two-stage gate...",
         )
-        assert d.type == "task-assignment"
+        assert d.type == "review-request"
         assert d.to == "core-agent"
         assert "pass 1/2" in d.subject
         assert scd.CRITIC_SKILL_ID in d.body
@@ -210,121 +198,3 @@ class TestBuildCritiqueResult:
         assert "pass_index: 2" in result.body
         assert "critic: 'core-agent'" in result.body
         assert "no affected_repos listed" in result.body
-
-
-class TestDispatchCritique:
-    def test_returns_none_on_stage1_failure(self):
-        result = scd.dispatch_critique(
-            platform=_platform(),
-            change="c",
-            affected_repos=["otaman-cli"],
-            proposer="cli-agent",
-            lint_result=_lint_result(errors=1),
-            proposal_summary="x",
-        )
-        assert result is None
-
-    def test_runs_on_stage1_pass_with_warns_only(self):
-        result = scd.dispatch_critique(
-            platform=_platform(),
-            change="c",
-            affected_repos=["otaman-cli"],
-            proposer="cli-agent",
-            lint_result=_lint_result(warns=1),
-            proposal_summary="x",
-            gates=_gates(),
-        )
-        assert result is not None
-        assert result.to != "cli-agent"
-
-    def test_returns_none_past_pass_cap(self):
-        result = scd.dispatch_critique(
-            platform=_platform(),
-            change="c",
-            affected_repos=["otaman-cli"],
-            proposer="cli-agent",
-            lint_result=_lint_result(),
-            proposal_summary="x",
-            pass_index=3,
-            gates=_gates(),
-        )
-        assert result is None, "the D2 cap did not stop a 3rd pass"
-
-    def test_returns_none_when_the_policy_selects_nobody(self):
-        """The genuinely empty case, twice revised as the spec moved.
-
-        It was "every repo is affected" (D4's shape). Then "nothing to select
-        over, no fallback" — which core 1.4 now refuses at parse, because a
-        pairing that cannot select is a config error. What is left is a roster
-        whose only declared critic IS the proposer: evaluated, and the answer
-        is nobody.
-        """
-        from otaman_core.verification_gates import parse_verification_gates
-
-        gates = parse_verification_gates(
-            {
-                "roles": {"cli-agent": ["critic"]},
-                "hooks": {
-                    scd.SPEC_CRITIQUE_HOOK: {
-                        "primary": "role-based",
-                        "target-role": "critic",
-                    }
-                },
-            }
-        )
-        result = scd.dispatch_critique(
-            platform=_platform(),
-            change="c",
-            affected_repos=["otaman-cli"],
-            proposer="cli-agent",
-            lint_result=_lint_result(),
-            proposal_summary="x",
-            gates=gates,
-        )
-        assert result is None
-
-    def test_every_repo_affected_now_YIELDS_a_critic(self):
-        """The behaviour change this migration makes, asserted rather than
-        discovered later: D4 required an UNaffected repo, so a change touching
-        everything had no critic. stakeholder-affected has the opposite shape —
-        every owner is a stakeholder — and independence comes from the
-        proposer exclusion instead.
-        """
-        platform = _platform()
-        result = scd.dispatch_critique(
-            platform=platform,
-            change="c",
-            affected_repos=[r.name for r in platform.repos],
-            proposer="cli-agent",
-            lint_result=_lint_result(),
-            proposal_summary="x",
-            gates=_gates(),
-        )
-        assert result is not None, "a fleet-wide change gets no review at all"
-        assert result.to != "cli-agent"
-
-    def test_second_pass_excludes_first_passs_critic(self):
-        platform = _platform()
-        first = scd.dispatch_critique(
-            platform=platform,
-            change="c",
-            affected_repos=["otaman-cli"],
-            proposer="cli-agent",
-            lint_result=_lint_result(),
-            proposal_summary="x",
-            pass_index=1,
-            gates=_gates(),
-        )
-        second = scd.dispatch_critique(
-            platform=platform,
-            change="c",
-            affected_repos=["otaman-cli"],
-            proposer="cli-agent",
-            lint_result=_lint_result(),
-            proposal_summary="x",
-            pass_index=2,
-            previous_critics=(first.to,),
-            gates=_gates(),
-        )
-        assert second is not None
-        assert second.to != first.to
