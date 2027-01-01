@@ -90,8 +90,11 @@ class TestInertHookAtInstall:
         # None of the three hook kinds is installed from a tree that cannot run them.
         for repo in ("app", "specs"):
             hooks = program.parent / repo / ".git" / "hooks"
-            assert not (hooks / "post-commit").exists()
-            assert not (hooks / "pre-commit").exists()
+            # A hook file may exist for some other gate; none may call these three.
+            for hook in ("post-commit", "pre-commit"):
+                text = (hooks / hook).read_text() if (hooks / hook).exists() else ""
+                for script in ("post-commit-hook.sh", "spec-change-hook.sh", "check-branch.sh"):
+                    assert script not in text
 
     @pytest.mark.parametrize("script", ["spec-change-hook.sh", "check-branch.sh"])
     def test_a_missing_hook_script_fails_the_run(self, program, tmp_path, script):
