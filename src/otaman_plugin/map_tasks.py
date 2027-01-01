@@ -17,6 +17,7 @@ Exit codes:
     0 — success
     1 — no tasks found or mapping failed
     2 — error (file not found, parse error)
+    3 — no usable program: no otaman root, or no readable platform.yaml in it
 """
 
 from __future__ import annotations
@@ -104,6 +105,22 @@ def load_platform_config(project_root: Path) -> dict[str, Any]:
             with open(path, encoding="utf-8") as f:
                 return yaml.safe_load(f)
     return {}
+
+
+def _platform_yaml_problem(project_root: Path) -> str | None:
+    """Why the program's platform.yaml cannot be used, or ``None`` if it can."""
+    for name in ("platform.yaml", "platform.yml"):
+        path = project_root / name
+        if not path.is_file():
+            continue
+        try:
+            loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            return f"{path} could not be read ({type(exc).__name__})"
+        if not isinstance(loaded, dict):
+            return f"{path} is empty or is not a platform config"
+        return None
+    return f"platform.yaml not found in the otaman root {project_root}"
 
 
 #: Routing provenance, recorded at resolution time rather than re-derived.
@@ -1086,6 +1103,14 @@ def main() -> int:
             "(the one holding platform.yaml). Nothing was dispatched.",
             file=sys.stderr,
         )
+        return 3
+
+    # The marker resolves the folder whether or not the config is still in it.
+    # Without platform.yaml the dispatch gate's policy, the bus path and the
+    # specs repo are all unknown, so nothing is dispatched (no-silent-success).
+    problem = _platform_yaml_problem(project_root)
+    if problem:
+        print(f"ERROR: {problem}. Nothing was dispatched.", file=sys.stderr)
         return 3
 
     # Load data

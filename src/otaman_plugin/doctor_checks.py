@@ -29,7 +29,9 @@ Implements:
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -306,6 +308,141 @@ def check_installed_hooks_are_live(otaman_root: Path) -> list[DoctorWarning]:
     return out
 
 
+#: A block `otaman init` writes into a git hook, and the script it calls.
+_SHIM_BLOCK_RE = re.compile(
+    r"# maestro:(?P<kind>[a-z-]+):begin(?P<body>.*?)# maestro:(?P=kind):end",  # legacy: marker
+    re.DOTALL,
+)
+_SHIM_TARGET_RE = re.compile(r'if \[ -f "(?P<target>[^"]+)" \]')
+_SHIM_HINT = "Re-run `otaman init --update` to rewrite the hook."
+
+
+def check_installed_shims(otaman_root: Path) -> list[DoctorWarning]:
+    """NSS-1: probe the hook installed in each repo, not only the plugin tree.
+
+    The shim guards its call with ``if [ -f <script> ]``, so one pointing at a
+    path that has since moved runs nothing and exits 0. The plugin tree can be
+    healthy while every installed hook is dead.
+    """
+    config = _load_yaml(otaman_root / "platform.yaml")
+    repos = [
+        (str(r.get("name") or r["path"]), str(r["path"]))
+        for r in config.get("repos") or []
+        if isinstance(r, dict) and r.get("path") and not r.get("disabled")
+    ]
+    specs_path = (config.get("specs") or {}).get("path")
+    if specs_path and not any(path.rstrip("/") == str(specs_path).rstrip("/") for _, path in repos):
+        repos.append(("specs", str(specs_path)))
+    out: list[DoctorWarning] = []
+    for repo_name, repo_path in repos:
+        repo_dir = otaman_root / repo_path
+        if (repo_dir / ".git").is_dir():
+            for hook_name in ("post-commit", "pre-commit"):
+                out.extend(_probe_shim(repo_name, repo_dir, hook_name))
+    return out
+
+
+def _probe_shim(repo_name: str, repo_dir: Path, hook_name: str) -> list[DoctorWarning]:
+    """Findings for one installed hook file; empty when it carries no block of ours."""
+    from otaman_plugin.hook_liveness import LIVENESS_CHECKED_HOOKS, probe_hook_liveness
+
+    shim = repo_dir / ".git" / "hooks" / hook_name
+    if not shim.is_file():
+        return []
+    label = f"{shim.parent.name}/{hook_name}"
+
+    def finding(severity: str, code: str, message: str, hint: str = _SHIM_HINT) -> DoctorWarning:
+        return DoctorWarning(
+            severity=severity,
+            code=code,
+            message=f"installed {label}: {message}",
+            hint=hint,
+            repo=repo_name,
+        )
+
+    try:
+        text = shim.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [finding("info", "NSS1_HOOK_SHIM_NOT_CHECKED", f"unreadable ({exc})")]
+    if "# maestro:" not in text:  # legacy: marker
+        return []
+
+    out: list[DoctorWarning] = []
+    if os.name != "nt" and not os.access(shim, os.X_OK):
+        out.append(
+            finding(
+                "error",
+                "NSS1_HOOK_SHIM_BROKEN",
+                "not executable, so git never runs it",
+                f"chmod +x {shim}",
+            )
+        )
+
+    try:
+        used = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "--git-path", "hooks"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        out.append(
+            finding(
+                "info",
+                "NSS1_HOOK_SHIM_NOT_CHECKED",
+                "git could not say which hooks directory it uses",
+            )
+        )
+    else:
+        if (repo_dir / used).resolve() != shim.parent.resolve():
+            out.append(
+                finding(
+                    "error",
+                    "NSS1_HOOK_SHIM_BROKEN",
+                    f"git runs hooks from {used} (core.hooksPath), so this one never runs",
+                    "Unset core.hooksPath, or call this hook from the configured directory.",
+                )
+            )
+
+    targets = [
+        m.group("target")
+        for block in _SHIM_BLOCK_RE.finditer(text)
+        for m in _SHIM_TARGET_RE.finditer(block.group("body"))
+    ]
+    if not targets:
+        out.append(
+            finding(
+                "info",
+                "NSS1_HOOK_SHIM_NOT_CHECKED",
+                "carries an otaman marker but no call this check can read",
+            )
+        )
+    for target in targets:
+        script = Path(target)
+        if not script.is_file():
+            out.append(
+                finding(
+                    "error",
+                    "NSS1_HOOK_SHIM_BROKEN",
+                    f"calls {target}, which does not exist — the hook runs nothing",
+                )
+            )
+        elif script.name in LIVENESS_CHECKED_HOOKS:
+            verdict = probe_hook_liveness(script)
+            if not verdict.ok:
+                out.append(
+                    finding(
+                        "error" if verdict.performed else "info",
+                        "NSS1_HOOK_SHIM_BROKEN"
+                        if verdict.performed
+                        else "NSS1_HOOK_SHIM_NOT_CHECKED",
+                        verdict.reason,
+                    )
+                )
+    return out
+
+
 def _plugin_scripts_dir() -> Path | None:
     """Where the installed hooks live — package tree first, then dev tree."""
     here = Path(__file__).resolve().parent
@@ -426,5 +563,6 @@ def run_all_checks(otaman_root: Path) -> list[DoctorWarning]:
     out.extend(check_plugin_dir_consistency(otaman_root))
     out.extend(check_launch_commands_have_continue_flag(otaman_root))
     out.extend(check_installed_hooks_are_live(otaman_root))
+    out.extend(check_installed_shims(otaman_root))
     out.extend(check_runtime_freshness(otaman_root))
     return out
