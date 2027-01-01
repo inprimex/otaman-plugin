@@ -467,10 +467,17 @@ def _stage1(body: str, title: str, platform: Any) -> tuple[LintResult, list[str]
     return result, list(dict.fromkeys(affected + named))
 
 
+def _quote(path: Path | str) -> str:
+    """One shell word. On Windows, double quotes and ``/`` work in bash and cmd."""
+    if os.name == "nt":
+        return f'"{Path(path).as_posix()}"'
+    return shlex.quote(str(path))
+
+
 def _result_command(root: Path, request: str) -> str:
     return (
-        f"{shlex.quote(sys.executable)} -m otaman_plugin.spec_critique_dispatch result "
-        f"{shlex.quote(str(root))} {request} --findings findings.json"
+        f"{_quote(sys.executable)} -m otaman_plugin.spec_critique_dispatch result "
+        f"{_quote(root)} {request} --findings findings.json"
     )
 
 

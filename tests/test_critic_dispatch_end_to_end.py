@@ -65,7 +65,9 @@ def root(tmp_path, monkeypatch):
     repos = "".join(
         f"  - {{name: {name}, path: ../{name}, owner: {owner}}}\n" for name, owner in REPOS.items()
     )
-    (meta / "platform.yaml").write_text(f"project: t\nversion: '1.0'\nrepos:\n{repos}")
+    (meta / "platform.yaml").write_text(
+        f"project: t\nversion: '1.0'\nrepos:\n{repos}", encoding="utf-8"
+    )
     (meta / "verification-gates.yaml").write_text(GATES)
     (meta / ".agents" / "bus" / "active").mkdir(parents=True)
     return meta
@@ -82,7 +84,8 @@ def file_scr(root, *, sender="cli-agent", routing="otaman-cli (the verb).", evid
     (bus(root) / f"{stem}.md").write_text(
         f"---\nid: {stem}\nfrom: {sender}\nto: human\npriority: high\n"
         "type: spec-change-request\ntimestamp: 2027-01-01T00:00:00Z\nstatus: pending\n---\n\n"
-        f"## Subject: Spec change request: add paging to users\n\n{sections}"
+        f"## Subject: Spec change request: add paging to users\n\n{sections}",
+        encoding="utf-8",
     )
     return stem
 
@@ -100,12 +103,12 @@ class TestDispatch:
         report = scd.dispatch_critique(root, file_scr(root))
         assert (report.status, report.policy) == ("dispatched", "role-based")
         [request] = requests(root)
-        text = request.read_text()
+        text = request.read_text(encoding="utf-8")
         assert vm.validate_message(request)[0] == []
         assert "type: review-request" in text
         assert "policy: role-based" in text
         assert "add paging to users" in text and "otaman-cli (the verb)." in text
-        assert f"result {root} {request.stem}" in text
+        assert f"result {scd._quote(root)} {request.stem}" in text
 
     def test_three_affected_repos_get_all_their_owners(self, root):
         stem = file_scr(
@@ -171,7 +174,9 @@ class TestDispatch:
         assert layer.layer == "cleared-peer" and "clearance" in layer.reason
         assert requests(root) == []
         [note] = bus(root).glob("*critique-not-run*.md")
-        assert "to: human" in note.read_text() and "cleared-peer: not-run" in note.read_text()
+        assert "to: human" in note.read_text(
+            encoding="utf-8"
+        ) and "cleared-peer: not-run" in note.read_text(encoding="utf-8")
         assert vm.validate_message(note)[0] == []
 
 
@@ -188,7 +193,7 @@ class TestTheWayBack:
         written = scd.record_critique_result(
             root, request.stem, findings("fail"), constitution_version="1.0.0"
         )
-        text = written.read_text()
+        text = written.read_text(encoding="utf-8")
         parsed = parse_critique(text)
         assert (parsed.verdict, parsed.critic, parsed.pass_index) == ("fail", "core-agent", 1)
         assert "policy: role-based" in text
