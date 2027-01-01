@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from otaman_plugin import __version__
+from otaman_plugin import __version__, spec_gate_git_config
 
 try:
     import yaml
@@ -1788,6 +1788,24 @@ def install_spec_lifecycle_hooks(project_root: Path, config: dict[str, Any]) -> 
         block = _lifecycle_hook_block(event, script.resolve(), project_root.resolve())
         done = _write_lifecycle_hook(hooks_dir / event, block)
         results.append(f"{done} {event} spec lifecycle gate in {specs_path}")
+    return results + _set_gate_git_config(specs_dir, specs_path)
+
+
+def _set_gate_git_config(specs_dir: Path, specs_path: str) -> list[str]:
+    """Stop a plain merge from fast-forwarding past the gate, keeping user values."""
+    results = []
+    for key, wanted, lost in spec_gate_git_config.SETTINGS:
+        current = spec_gate_git_config.local_value(specs_dir, key)
+        if current is None:
+            if spec_gate_git_config.set_local(specs_dir, key, wanted):
+                results.append(f"Set {key}={wanted} in {specs_path}")
+            else:
+                results.append(f"ERROR: could not set {key}={wanted} in {specs_path} — {lost}")
+        elif not spec_gate_git_config.matches(current, wanted):
+            results.append(
+                f"WARNING: {specs_path} already sets {key}={current}; kept. So {lost}. "
+                f"To change it: git -C {specs_path} config {key} {wanted}"
+            )
     return results
 
 

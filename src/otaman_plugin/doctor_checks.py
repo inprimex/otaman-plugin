@@ -38,6 +38,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from otaman_plugin import spec_gate_git_config
+
 try:
     import yaml
 except ImportError as exc:
@@ -346,7 +348,87 @@ def check_installed_shims(otaman_root: Path) -> list[DoctorWarning]:
             for hook_name in ("post-commit", *_GATE_HOOKS):
                 out.extend(_probe_shim(repo_name, repo_dir, hook_name))
             out.extend(_probe_missing_gates(repo_name, repo_dir))
+    if specs_path:
+        name = next(
+            (n for n, path in repos if path.rstrip("/") == str(specs_path).rstrip("/")), "specs"
+        )
+        out.extend(_probe_gate_setup(name, otaman_root / str(specs_path), config))
     return out
+
+
+def _probe_gate_setup(
+    repo_name: str, specs_dir: Path, config: dict[str, Any]
+) -> list[DoctorWarning]:
+    """The specs repo as a whole: are the gates there, and can a merge slip past?"""
+    if not (specs_dir / ".git").exists():
+        return []
+
+    def finding(severity: str, code: str, message: str, hint: str) -> DoctorWarning:
+        return DoctorWarning(
+            severity=severity, code=code, message=message, hint=hint, repo=repo_name
+        )
+
+    policy = config.get("spec_policy")
+    blocking = isinstance(policy, dict) and policy.get("enforcement") == "block"
+    try:
+        common = subprocess.run(
+            ["git", "-C", str(specs_dir), "rev-parse", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        ).stdout.strip()
+        installed = any(
+            f":{_GATE_KIND}:begin" in _hook_text(specs_dir / common / "hooks" / name)
+            for name in _GATE_HOOKS
+        )
+        values = [
+            (key, wanted, lost, spec_gate_git_config.local_value(specs_dir, key))
+            for key, wanted, lost in spec_gate_git_config.SETTINGS
+        ]
+    except (OSError, subprocess.SubprocessError):
+        return [
+            finding(
+                "info",
+                "SPEC_GATE_NOT_CHECKED",
+                "git could not be asked about the spec lifecycle gates",
+                "This is 'did not check', not 'checked clean'.",
+            )
+        ]
+
+    if not installed:
+        if not blocking:
+            return []
+        return [
+            finding(
+                "error",
+                "SPEC_GATE_NOT_INSTALLED",
+                "the spec lifecycle gates are not installed, although "
+                "spec_policy.enforcement is 'block'",
+                _SHIM_HINT,
+            )
+        ]
+    out = []
+    for key, wanted, lost, current in values:
+        if current is not None and spec_gate_git_config.matches(current, wanted):
+            continue
+        state = "is not set" if current is None else f"is {current}, not {wanted}"
+        out.append(
+            finding(
+                "error" if blocking else "warn",
+                "SPEC_GATE_FF_CONFIG",
+                f"{key} {state} in this repo: {lost}",
+                f"git -C {specs_dir} config {key} {wanted}",
+            )
+        )
+    return out
+
+
+def _hook_text(hook: Path) -> str:
+    try:
+        return hook.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
 
 
 def _probe_shim(repo_name: str, repo_dir: Path, hook_name: str) -> list[DoctorWarning]:
@@ -508,10 +590,7 @@ def _probe_missing_gates(repo_name: str, repo_dir: Path) -> list[DoctorWarning]:
     missing = []
     installed = 0
     for hook_name in _GATE_HOOKS:
-        try:
-            text = (repo_dir / ".git" / "hooks" / hook_name).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            text = ""
+        text = _hook_text(repo_dir / ".git" / "hooks" / hook_name)
         if f":{_GATE_KIND}:begin" in text:
             installed += 1
         else:

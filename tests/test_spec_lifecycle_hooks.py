@@ -320,3 +320,81 @@ def test_init_installs_the_gates(make):
     assert result.returncode == 0, result.stdout + result.stderr
     program.change("sneaky", UNAPPROVED)
     assert "BLOCKED at merge" in program.merge("sneaky").stderr
+
+
+class TestPlainMergeCannotFastForwardPastTheGate:
+    """Roman's decision of 2027-01-01: merge.ff=false and pull.ff=only."""
+
+    def _config(self, program, key):
+        return program.git("config", "--local", "--get", key).stdout.strip()
+
+    def test_plain_merge_of_an_unapproved_change_is_refused(self, make):
+        program = make()
+        program.install()
+        program.change("sneaky", UNAPPROVED)
+        result = program.git("merge", "--no-edit", "sneaky")  # could fast-forward
+        assert result.returncode != 0
+        assert "BLOCKED at merge: 'sneaky'" in result.stderr
+        assert program.head() == "base"
+
+    def test_plain_merge_of_an_approved_change_passes(self, make):
+        program = make()
+        program.install()
+        program.change("good", APPROVED_TO_AUTHOR)
+        result = program.git("merge", "--no-edit", "good")
+        assert result.returncode == 0, result.stderr
+        assert (program.specs / "openspec" / "changes" / "good").is_dir()
+
+    def test_explicit_ff_is_a_bypass_that_push_still_refuses(self, make, tmp_path):
+        program = make()
+        program.install()
+        remote = tmp_path / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        program.git("remote", "add", "origin", str(remote))
+        assert program.git("push", "-q", "origin", "main").returncode == 0
+        program.change("sneaky", UNAPPROVED)
+        assert program.git("merge", "--ff", "sneaky").returncode == 0
+        assert program.git("push", "origin", "main").returncode != 0
+
+    def test_git_pull_still_works(self, make, tmp_path):
+        program = make()
+        remote = tmp_path / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+        program.git("remote", "add", "origin", str(remote))
+        assert program.git("push", "-qu", "origin", "main").returncode == 0
+        other = tmp_path / "other"
+
+        def elsewhere(*args):
+            subprocess.run(["git", *args], cwd=other, env=program.env, check=True)
+
+        subprocess.run(["git", "clone", "-q", str(remote), str(other)], env=program.env, check=True)
+        elsewhere("commit", "-q", "--allow-empty", "-m", "theirs")
+        elsewhere("push", "-q")
+        program.install()
+        result = program.git("pull")
+        assert result.returncode == 0, result.stderr
+        assert program.head() == "theirs"  # fast-forwarded, no merge commit
+        # Diverged: pull.ff=only refuses to merge, and rebasing still works.
+        elsewhere("commit", "-q", "--allow-empty", "-m", "theirs again")
+        elsewhere("push", "-q")
+        program.git("commit", "-q", "--allow-empty", "-m", "mine")
+        assert program.git("pull").returncode != 0
+        assert program.git("pull", "--rebase").returncode == 0
+
+    def test_a_users_values_are_kept_and_reported(self, make):
+        program = make()
+        program.git("config", "merge.ff", "only")
+        program.git("config", "pull.ff", "false")
+        results = program.install()
+        assert (self._config(program, "merge.ff"), self._config(program, "pull.ff")) == (
+            "only",
+            "false",
+        )
+        warnings = [r for r in results if r.startswith("WARNING")]
+        assert len(warnings) == 2
+        assert "merge.ff=only" in warnings[0] and "NOT gated" in warnings[0]
+
+    def test_reinstall_says_nothing_about_its_own_values(self, make):
+        program = make()
+        assert any("Set merge.ff=false" in r for r in program.install())
+        assert not any("ff=" in r for r in program.install())

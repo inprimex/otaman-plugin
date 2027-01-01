@@ -192,6 +192,41 @@ class TestDoctorProbesGateHooks:
         assert _shim_findings(program) == []
 
 
+class TestDoctorReportsAPlainMergeThatCanSlipPast:
+    def _findings(self, meta: Path, code: str):
+        return [w for w in run_all_checks(meta) if w.code == code]
+
+    def _block(self, meta: Path) -> None:
+        platform = meta / "platform.yaml"
+        platform.write_text(platform.read_text() + "spec_policy: {enforcement: block}\n")
+
+    def _specs_git(self, meta: Path, *args: str) -> None:
+        subprocess.run(["git", "-C", str(meta.parent / "specs"), *args], check=True)
+
+    def test_healthy_install_has_none(self, program, tmp_path):
+        self._block(program)
+        assert _init(_tree(tmp_path), program).returncode == 0
+        assert self._findings(program, "SPEC_GATE_FF_CONFIG") == []
+        assert self._findings(program, "SPEC_GATE_NOT_INSTALLED") == []
+
+    @pytest.mark.parametrize("key", ["merge.ff", "pull.ff"])
+    def test_missing_and_different_values(self, program, tmp_path, key):
+        _init(_tree(tmp_path), program)
+        self._specs_git(program, "config", "--unset", key)
+        [missing] = self._findings(program, "SPEC_GATE_FF_CONFIG")
+        assert f"{key} is not set" in missing.message and missing.severity == "warn"
+        self._block(program)
+        self._specs_git(program, "config", key, "true")
+        [different] = self._findings(program, "SPEC_GATE_FF_CONFIG")
+        assert f"{key} is true" in different.message and different.severity == "error"
+
+    def test_gates_absent_in_block_mode(self, program):
+        assert self._findings(program, "SPEC_GATE_NOT_INSTALLED") == []  # warn mode
+        self._block(program)
+        [finding] = self._findings(program, "SPEC_GATE_NOT_INSTALLED")
+        assert finding.severity == "error" and finding.repo == "specs"
+
+
 def test_a_gate_that_cannot_be_installed_fails_init(program, tmp_path):
     specs = program.parent / "specs"
     subprocess.run(["git", "-C", str(specs), "config", "core.hooksPath", "x"], check=True)
