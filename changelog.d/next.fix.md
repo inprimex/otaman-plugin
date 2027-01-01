@@ -1,0 +1,3 @@
+- Proposing through the MCP tool now returns the Stage-1 score and the findings that lowered it, alongside the critique report.
+- `otaman init` no longer installs a spec lifecycle gate into a hook whose `#!` line names a missing program; it fails and names the hook. The message for a hook that cannot load its helper no longer says it is installed.
+- `otaman doctor` now also notes, as information, that the spec lifecycle gates are not installed when enforcement is `warn` or `self-waive`.

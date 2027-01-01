@@ -397,14 +397,13 @@ def _probe_gate_setup(
         ]
 
     if not installed:
-        if not blocking:
-            return []
+        mode = policy.get("enforcement") if isinstance(policy, dict) else None
         return [
             finding(
-                "error",
+                "error" if blocking else "info",
                 "SPEC_GATE_NOT_INSTALLED",
-                "the spec lifecycle gates are not installed, although "
-                "spec_policy.enforcement is 'block'",
+                "the spec lifecycle gates are not installed "
+                f"(spec_policy.enforcement is '{mode or 'warn'}')",
                 _SHIM_HINT,
             )
         ]

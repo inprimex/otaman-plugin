@@ -197,7 +197,7 @@ def probe_hook_liveness(hook_path: Path) -> Liveness:
             False,
             True,
             f"{hook_path.name} sources _resolve.sh, which is missing from {resolve.parent} — "
-            "the hook is installed but inert",
+            "so the hook is inert: it would run and do nothing",
         )
 
     bash = shutil.which("bash")

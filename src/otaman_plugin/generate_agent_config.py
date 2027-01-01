@@ -1813,6 +1813,10 @@ def install_spec_lifecycle_hooks(project_root: Path, config: dict[str, Any]) -> 
 
     results = []
     for event in _LIFECYCLE_EVENTS:
+        dead = _dead_hook_error(hooks_dir / event, specs_path)
+        if dead:
+            results.append(dead)
+            continue
         block = _lifecycle_hook_block(event, script.resolve(), project_root.resolve())
         done = _write_lifecycle_hook(hooks_dir / event, block)
         results.append(f"{done} {event} spec lifecycle gate in {specs_path}")
