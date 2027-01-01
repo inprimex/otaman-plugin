@@ -24,7 +24,8 @@ fi
 
 (( ${#HEAD} < 4096 )) || cat >/dev/null
 
-HOOK_DIR="${BASH_SOURCE[0]%/*}"
+# Not `${BASH_SOURCE%/*}`: a Windows path may have no `/` to cut at.
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../scripts/_waiting.sh
 source "$HOOK_DIR/../scripts/_waiting.sh" 2>/dev/null || exit 0
 

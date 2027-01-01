@@ -345,6 +345,22 @@ def test_going_on_sets_working_again(world, event):
     assert "reason" not in after
 
 
+def test_the_hook_finds_its_files_when_run_without_a_slash(world):
+    """As on Windows, where a backslash path has no `/` to cut at."""
+    world.write_record()
+    world.prompt()
+    subprocess.run(
+        [BASH, CLEAR.name],
+        cwd=CLEAR.parent,
+        input=json.dumps(world.base("PostToolUse")),
+        text=True,
+        timeout=60,
+        env=world.env,
+        check=True,
+    )
+    assert world.record()["state"] == "working"
+
+
 def test_a_large_tool_result_is_handled(world):
     world.write_record()
     world.prompt()
