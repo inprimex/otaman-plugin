@@ -26,7 +26,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
+import subprocess
 import sys
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -1636,6 +1638,132 @@ fi
     return results
 
 
+#: The git hooks that carry the spec lifecycle gates in a specs repo.
+_LIFECYCLE_EVENTS = ("pre-commit", "pre-merge-commit", "pre-push", "post-merge")
+_LIFECYCLE_MARKER = "# maestro:spec-lifecycle-hook"  # legacy: pre-rebrand reference
+_POSIX_SHELL_SHEBANG = re.compile(r"^#!.*[/ ](?:ba|da|z|k)?sh(?:[ \t]|$)")
+
+
+def _lifecycle_hook_block(event: str, script: Path, root: Path) -> str:
+    """The POSIX-sh block one hook runs. Safe ahead of any user code."""
+    python = Path(sys.executable).as_posix()
+    otaman = shutil.which("otaman")
+    baked = f" --otaman {shlex.quote(Path(otaman).as_posix())}" if otaman else ""
+    call = (
+        f'"$_otm_py" {shlex.quote(script.as_posix())} {event} '
+        f"--root {shlex.quote(root.as_posix())}{baked}"
+    )
+    # pre-push reads the pushed refs from stdin, and so may the user's own hook.
+    if event == "pre-push":
+        run = f"""    _otm_in=$(cat)
+    printf '%s\\n' "$_otm_in" | {call} -- "$@" || exit 1
+    exec 0<<_OTM_REFS
+$_otm_in
+_OTM_REFS"""
+    else:
+        run = f'    {call} -- "$@" || exit 1'
+    platform = shlex.quote((root / "platform.yaml").as_posix())
+    refuse = (
+        ""
+        if event == "post-merge"
+        else f"""
+    if grep -Eq "(enforcement|merge|archive):[[:space:]]*['\\"]?block" {platform}; then
+        echo "[otaman spec gate] REFUSED, because spec_policy.enforcement is 'block'." >&2
+        exit 1
+    fi"""
+    )
+    return f"""{_LIFECYCLE_MARKER}:begin
+# Otaman: spec lifecycle gates run on the git act itself.
+_otm_py={shlex.quote(python)}
+command -v "$_otm_py" >/dev/null 2>&1 || _otm_py=python3
+if [ -f {shlex.quote(script.as_posix())} ] && command -v "$_otm_py" >/dev/null 2>&1; then
+{run}
+else
+    echo "[otaman spec gate] NOT CHECKED: the hook script or python is missing." >&2{refuse}
+fi
+{_LIFECYCLE_MARKER}:end"""
+
+
+def _write_lifecycle_hook(hook: Path, block: str) -> str:
+    """Put *block* into *hook*, keeping whatever the user already had running.
+
+    The block goes FIRST: a user hook that ends in ``exit 0`` would otherwise
+    never reach it. Returns what was done.
+    """
+    shebang = "#!/usr/bin/env bash"
+    done = "Installed"
+    chain = ""
+    if hook.exists():
+        try:
+            existing = hook.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            existing = ""
+        if _LIFECYCLE_MARKER in existing:
+            pattern = rf"{_LIFECYCLE_MARKER}:begin.*?{_LIFECYCLE_MARKER}:end"
+            updated = re.sub(pattern, lambda _: block, existing, flags=re.DOTALL)
+            hook.write_text(updated, encoding="utf-8")
+            hook.chmod(0o755)
+            return "Updated"
+        lines = existing.split("\n", 1)
+        if os.name != "nt" and not os.access(hook, os.X_OK):
+            # git was not running it; making it run now would be a change.
+            kept = hook.with_name(f"{hook.name}.disabled")
+            hook.rename(kept)
+            done = f"Installed (kept the inactive hook as {kept.name})"
+        elif _POSIX_SHELL_SHEBANG.match(lines[0]):
+            rest = lines[1] if len(lines) > 1 else ""
+            hook.write_text(f"{lines[0]}\n{block}\n{rest}", encoding="utf-8")
+            return "Added to the existing"
+        else:
+            kept = hook.with_name(f"{hook.name}.otaman-chained")
+            hook.rename(kept)
+            chain = f'"$(dirname "$0")/{kept.name}" "$@"\n'
+            done = f"Installed (your hook still runs, as {kept.name})"
+    hook.write_text(f"{shebang}\n{block}\n{chain}", encoding="utf-8")
+    hook.chmod(0o755)
+    return done
+
+
+def install_spec_lifecycle_hooks(project_root: Path, config: dict[str, Any]) -> list[str]:
+    """Run the merge and archive gates on the git act, with no CI (D2).
+
+    Installed whatever the enforcement mode: the gate itself applies it.
+    """
+    specs_path = (config.get("specs") or {}).get("path")
+    if not specs_path:
+        return []
+    specs_dir = project_root / specs_path
+    if not (specs_dir / ".git").exists():
+        return [f"WARNING: {specs_path} is not a git repo — spec lifecycle gates NOT installed"]
+    script = _find_plugin_script("scripts/spec-lifecycle-hook.py")
+    if script is None:
+        return ["ERROR: spec-lifecycle-hook.py not found — spec lifecycle gates NOT installed"]
+
+    def git_out(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(specs_dir), *args], capture_output=True, text=True
+        ).stdout.strip()
+
+    common = git_out("rev-parse", "--git-common-dir")
+    if not common:
+        return [f"ERROR: git cannot read {specs_path} — spec lifecycle gates NOT installed"]
+    hooks_dir = (specs_dir / common / "hooks").resolve()
+    configured = git_out("config", "--get", "core.hooksPath")
+    if configured and (specs_dir / Path(configured).expanduser()).resolve() != hooks_dir:
+        return [
+            f"ERROR: {specs_path} sets core.hooksPath={configured}, so hooks in .git/hooks "
+            "never run — spec lifecycle gates NOT installed"
+        ]
+    hooks_dir.mkdir(parents=True, exist_ok=True)
+
+    results = []
+    for event in _LIFECYCLE_EVENTS:
+        block = _lifecycle_hook_block(event, script.resolve(), project_root.resolve())
+        done = _write_lifecycle_hook(hooks_dir / event, block)
+        results.append(f"{done} {event} spec lifecycle gate in {specs_path}")
+    return results
+
+
 def _is_plugin_repo(repo_dir: Path) -> bool:
     """True if repo_dir is the otaman-plugin repo itself.
 
@@ -2763,6 +2891,12 @@ def main() -> int:
     for r in pre_commit_results:
         print(r)
 
+    # Spec lifecycle gates on merge, archive and push in the specs repo. After
+    # the other hooks, whose blocks they sit beside.
+    lifecycle_results = install_spec_lifecycle_hooks(project_root, config)
+    for r in lifecycle_results:
+        print(r)
+
     # Migrate flat bus messages to active/ and run cleanup
     bus_path = config.get("communication", {}).get("bus_path", ".agents/bus")
     bus_dir = project_root / bus_path
@@ -2786,6 +2920,9 @@ def main() -> int:
     print(f"Agents: {', '.join(sorted(agents))}")
     if observers:
         print(f"Observers: {', '.join(observers)}")
+    if any(r.startswith("ERROR") for r in lifecycle_results):
+        print("\nFAILED: spec lifecycle gates were NOT installed (see above).", file=sys.stderr)
+        return 1
     print("\nDone. Run /otaman:check to see if any messages are waiting.")
     return 0
 
