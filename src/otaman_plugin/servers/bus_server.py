@@ -34,6 +34,8 @@ from otaman_core.bus_stem import slugify as _slugify
 #: forbade an inline vocabulary fallback in observers_resolve.py (osr 4.1).
 from otaman_core.validate_message import subject_refusal as _subject_refusal
 
+from otaman_plugin.spec_critique_dispatch import dispatch_critique
+
 #: Stands in for the filename stem inside the message body until the name is
 #: known. Same device cli's `complete.py` uses for the same reason: the id must
 #: equal the stem, and the stem is not final until the writer has resolved any
@@ -1925,8 +1927,16 @@ status: pending
     with open(blocked_file, "a", encoding="utf-8") as f:
         f.write(blocked_entry)
 
+    # Stage 2 of the proposal gate. The proposal is already filed: a critique
+    # that cannot be requested is reported, never a failed proposal (D1).
+    try:
+        critique = dispatch_critique(root, filepath.stem).render()
+    except Exception as exc:  # noqa: BLE001 - advisory; see above
+        critique = f"critique not requested: {type(exc).__name__}: {exc}"
+
     return {
         "proposed": True,
+        "critique": critique,
         "message": filepath.stem,
         "agent": agent,
         "title": title,

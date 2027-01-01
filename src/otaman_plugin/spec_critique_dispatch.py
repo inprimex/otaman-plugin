@@ -1,31 +1,44 @@
-"""Stage-2 critic-session dispatch (spec-proposal-constitutional-gate 1.2, JTBD-57).
+"""Stage-2 critic dispatch (spec-proposal-constitutional-gate, JTBD-57; JTBD-59).
 
-Stage 1 is otaman-core's deterministic lint (`otaman_core.spec_gate.lint_proposal`
--> `LintResult`). This module is Stage 2's plugin-owned half: on a Stage 1 pass,
-decide whether/who runs the Constitutional critique (design D4 — structurally
-independent, deterministic selection), and build the two bus-message envelopes
-that carry it — the dispatch request to the critic, and the critic's own
-`spec-proposal-critique-result` reply. It performs no bus I/O itself; callers
-hand the returned envelope to `otaman send` (CLI) or `otaman_send` (MCP).
+Two entry points, each usable from Python or ``python -m``:
 
-Comment-never-block (D1): nothing here refuses a proposal. A missing eligible
-critic or an exhausted pass cap just means Stage 2 doesn't run (`dispatch_critique`
-returns ``None``) — the proposal still reaches the human queue on Stage 1's
-result alone.
+- :func:`dispatch_critique` — call it once a ``spec-change-request`` is on the
+  bus. Runs Stage 1, selects the critic(s) by the declared policy, writes one
+  ``review-request`` per critic, and reports every layer that did not run.
+- :func:`record_critique_result` — the way back. The critic hands in findings;
+  the ``spec-proposal-critique-result`` message that the console reads is
+  written from the request, so policy and pass come from the record.
+
+Neither starts a Claude session. The request is a ``review-request``, which no
+component spawns a session for.
+
+Comment-never-block (D1): nothing here refuses a proposal. A critique that
+cannot run is reported, and the proposal stays in the human queue.
 """
 
 from __future__ import annotations
 
+import argparse
+import json
+import os
+import re
+import shlex
+import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from otaman_plugin.critic_selection import SPEC_CRITIQUE_HOOK, select_critic
+from otaman_plugin.critic_selection import (
+    SPEC_CRITIQUE_HOOK,
+    build_context,
+    cofounder_stack,
+    select_critic,
+)
 
 if TYPE_CHECKING:
-    from otaman_core.owner_paths import PlatformConfig
     from otaman_core.spec_gate import LintResult
-    from otaman_core.verification_gates import VerificationGatesConfig
 
 #: The versioned rubric skill (design D3). Referenced by id only — this
 #: module never reads the skill file; the critic session does that itself.
@@ -38,12 +51,14 @@ CRITIC_SKILL_ID = "spec-critique"
 MAX_PASSES = 2
 
 #: Requirement text: "emitting a `spec-proposal-critique-result` bus message."
-#: Not yet in shared-contracts' registered type table as of 2026-09-08 — a
-#: known gap (flagged to spec-agent separately); `otaman send` degrades an
-#: unregistered type to a warning, not a hard error, so dispatch proceeds.
+#: Until otaman-core's ``VALID_TYPES`` lists it, every bus writer refuses it.
 CRITIQUE_RESULT_TYPE = "spec-proposal-critique-result"
 
 VERDICTS = ("pass", "fail", "has-comments")
+
+#: The sensitivity class that runs the 4-layer stack (JTBD-59).
+COFOUNDER_ONLY = "cofounder-only"
+_SENDER = "otaman"
 
 
 def stage1_passed(lint_result: LintResult) -> bool:
@@ -69,10 +84,8 @@ def stage1_passed(lint_result: LintResult) -> bool:
 class CritiqueDispatch:
     """A Stage-2 dispatch request envelope, ready for `otaman send`.
 
-    ``type`` is deliberately ``task-assignment`` (a registered bus type) —
-    only the critic's *reply* uses the not-yet-registered
-    ``spec-proposal-critique-result`` type; the request itself carries no
-    registry risk.
+    ``type`` is ``review-request``: a registered type that, unlike
+    ``task-assignment``, never makes the bridge spawn a session.
     """
 
     to: str
@@ -80,7 +93,7 @@ class CritiqueDispatch:
     pass_index: int
     subject: str
     body: str
-    type: str = "task-assignment"
+    type: str = "review-request"
 
 
 def build_critique_dispatch(
@@ -105,8 +118,8 @@ def build_critique_dispatch(
         f"using `{CONSTITUTION_SKILL_ID}`.\n\n"
         f"This is a FRESH session — you have no context from the proposer "
         f"beyond what follows. Critique pass {pass_index} of a {MAX_PASSES}-pass "
-        f"maximum (D2). Your own repo must not appear in this proposal's "
-        f"affected_repos — if it does, refuse and report instead of critiquing.\n\n"
+        f"maximum (D2). If you wrote this proposal, refuse and report instead "
+        f"of critiquing.\n\n"
         f"## Proposal\n\n{proposal_summary}\n"
     )
     return CritiqueDispatch(
@@ -214,6 +227,7 @@ def build_critique_result(
     pass_index: int,
     constitution_version: str,
     findings: list[CritiqueFinding],
+    policy: str | None = None,
 ) -> CritiqueResultMessage:
     """Build the `spec-proposal-critique-result` reply envelope (D1, D3).
 
@@ -227,6 +241,7 @@ def build_critique_result(
     lines = [
         f"verdict: {verdict}",
         f"critic: {critic!r}",
+        *([f"policy: {policy}"] if policy else []),
         f"constitution_version: {constitution_version!r}",
         f"pass_index: {pass_index}",
         "findings:",
@@ -240,56 +255,538 @@ def build_critique_result(
     return CritiqueResultMessage(to=proposer, cc=("spec-agent",), subject=subject, body=body)
 
 
-def dispatch_critique(
-    *,
-    platform: PlatformConfig,
-    change: str,
-    affected_repos: list[str] | tuple[str, ...] | set[str],
-    proposer: str,
-    lint_result: LintResult,
-    proposal_summary: str,
-    pass_index: int = 1,
-    previous_critics: tuple[str, ...] = (),
-    gates: VerificationGatesConfig | None = None,
-    hook: str = SPEC_CRITIQUE_HOOK,
-    sensitivity: str | None = None,
-    agent_roles: dict[str, tuple[str, ...]] | None = None,
-    target_role: str | None = None,
-) -> CritiqueDispatch | None:
-    """Orchestrate one Stage-2 dispatch decision.
+class CritiqueError(ValueError):
+    """The dispatcher or result recorder could not do its job."""
 
-    Returns ``None`` (Stage 2 does not run this call) when Stage 1 failed,
-    the pass cap is exhausted, or no eligible critic exists — never raises
-    for these ordinary "don't run" outcomes (comment-never-block extends to
-    the dispatcher itself: an inability to critique is not an error, it's
-    Stage 1's result standing alone).
+
+@dataclass(frozen=True)
+class Layer:
+    """One review layer: ``ran``, ``requested``, ``pending`` or ``not-run``."""
+
+    layer: str
+    state: str
+    who: tuple[str, ...] = ()
+    reason: str = ""
+
+    def render(self) -> str:
+        who = f" ({', '.join(self.who)})" if self.who else ""
+        why = f": {self.reason}" if self.reason else ""
+        return f"{self.layer}: {self.state}{who}{why}"
+
+
+@dataclass(frozen=True)
+class DispatchReport:
+    """What :func:`dispatch_critique` did.
+
+    ``status`` is ``dispatched``, ``already-dispatched``, ``stage1-failed``,
+    ``pass-limit`` or ``no-critic`` (then ``reason`` is one of
+    ``critic_selection``'s reason codes).
     """
-    if not stage1_passed(lint_result):
+
+    status: str
+    proposal: str
+    title: str
+    pass_index: int = 0
+    policy: str | None = None
+    critics: tuple[str, ...] = ()
+    requests: tuple[str, ...] = ()
+    layers: tuple[Layer, ...] = ()
+    reason: str = ""
+    score: int | None = None
+    findings: tuple[str, ...] = ()
+
+    @property
+    def not_run(self) -> tuple[Layer, ...]:
+        return tuple(layer for layer in self.layers if layer.state == "not-run")
+
+    def render(self) -> str:
+        head = f"critique {self.status}: {self.title}"
+        if self.critics:
+            head += f" -> {', '.join(self.critics)}"
+        if self.policy:
+            head += f" [policy {self.policy}]"
+        if self.pass_index:
+            head += f" (pass {self.pass_index}/{MAX_PASSES})"
+        lines = [head]
+        if self.reason:
+            lines.append(f"  reason: {self.reason}")
+        lines += [f"  {layer.render()}" for layer in self.layers]
+        lines += [f"  stage-1 {finding}" for finding in self.findings]
+        return "\n".join(lines)
+
+
+# -- reading the program ---------------------------------------------------
+
+
+def _bus(root: Path, config: Mapping[str, Any]) -> Path:
+    rel = (config.get("communication") or {}).get("bus_path", ".agents/bus")
+    return root / rel / "active"
+
+
+def _split(text: str) -> tuple[dict[str, Any], str]:
+    import yaml
+
+    match = re.match(r"^---\n(.*?)\n---\n?(.*)\Z", text, re.DOTALL)
+    if not match:
+        return {}, text
+    try:
+        front = yaml.safe_load(match.group(1))
+    except yaml.YAMLError:
+        return {}, match.group(2)
+    return (front if isinstance(front, dict) else {}), match.group(2)
+
+
+def _load_program(root: Path) -> tuple[dict[str, Any], Any]:
+    """``(platform.yaml mapping, core PlatformConfig)``."""
+    import yaml
+    from otaman_core.owner_paths import parse_platform_config
+
+    path = root / "platform.yaml"
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        return data, parse_platform_config(data)
+    except (OSError, yaml.YAMLError, ValueError, TypeError, AttributeError) as exc:
+        raise CritiqueError(f"cannot read {path}: {exc}") from exc
+
+
+def _load_gates(root: Path) -> Any | None:
+    """The parsed ``verification-gates.yaml``; ``None`` when the file is absent."""
+    import yaml
+    from otaman_core.verification_gates import VerificationGatesError, parse_verification_gates
+
+    path = root / "verification-gates.yaml"
+    if not path.is_file():
         return None
+    try:
+        return parse_verification_gates(yaml.safe_load(path.read_text(encoding="utf-8")))
+    except (OSError, yaml.YAMLError, VerificationGatesError) as exc:
+        raise CritiqueError(f"{path} does not parse: {exc}") from exc
+
+
+def _find_message(bus: Path, stem: str) -> Path:
+    name = stem if stem.endswith(".md") else f"{stem}.md"
+    for path in (Path(name), bus / name, *sorted(bus.parent.glob(f"archive/**/{name}"))):
+        if path.is_file():
+            return path
+    raise CritiqueError(f"no bus message {stem!r} under {bus.parent}")
+
+
+def _requests_for(bus: Path, proposal: str) -> dict[int, list[tuple[str, dict[str, str]]]]:
+    """``{pass: [(request stem, its gate record)]}`` already written for *proposal*."""
+    found: dict[int, list[tuple[str, dict[str, str]]]] = {}
+    paths = [
+        *bus.glob("*critique-request*.md"),
+        *bus.parent.glob("archive/**/*critique-request*.md"),
+    ]
+    for path in paths:
+        record = _gate_record(path.read_text(encoding="utf-8"))
+        if record.get("proposal") == proposal and record.get("pass", "").isdigit():
+            found.setdefault(int(record["pass"]), []).append((path.stem, record))
+    return found
+
+
+def _gate_record(text: str) -> dict[str, str]:
+    """The ``key: value`` lines under a request's ``## Gate record`` heading."""
+    match = re.search(r"^## Gate record\n\n(.*?)(?:\n\n|\Z)", text, re.MULTILINE | re.DOTALL)
+    if not match:
+        return {}
+    return dict(line.split(": ", 1) for line in match.group(1).splitlines() if ": " in line)
+
+
+def _write_message(
+    bus: Path,
+    *,
+    recipient: str,
+    slug: str,
+    frontmatter: Mapping[str, Any],
+    subject: str,
+    body: str,
+    sender: str = _SENDER,
+    stem_recipient: str | None = None,
+) -> Path:
+    """Write one validated bus message; never overwrites."""
+    import yaml
+    from otaman_core.bus_stem import build_stem, slugify
+    from otaman_core.validate_message import validate_message_before_write
+
+    now = datetime.now(timezone.utc)
+    base = build_stem(
+        timestamp=now.strftime("%Y%m%dT%H%M%S"),
+        sender=sender,
+        recipient=stem_recipient or recipient,
+        slug=slugify(slug, max_len=60),
+    )
+    bus.mkdir(parents=True, exist_ok=True)
+    (bus / "acks").mkdir(exist_ok=True)
+    suffix = 1
+    while True:
+        stem = base if suffix == 1 else f"{base}-{suffix}"
+        front = {
+            "id": stem,
+            "from": sender,
+            "to": recipient,
+            "priority": "normal",
+            "timestamp": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "status": "pending",
+            **frontmatter,
+        }
+        header = yaml.safe_dump(front, sort_keys=False, allow_unicode=True)
+        content = f"---\n{header}---\n\n## Subject: {subject}\n\n{body.rstrip()}\n"
+        errors = validate_message_before_write(content)
+        if errors:
+            raise CritiqueError(f"bus refuses the message: {'; '.join(errors)}")
+        try:
+            with open(bus / f"{stem}.md", "x", encoding="utf-8") as handle:
+                handle.write(content)
+            return bus / f"{stem}.md"
+        except FileExistsError:
+            suffix += 1
+
+
+# -- entry point 1: dispatch -----------------------------------------------
+
+
+def _stage1(body: str, title: str, platform: Any) -> tuple[LintResult, list[str]]:
+    """Core's lint, and every declared repo the proposal routes to."""
+    from otaman_core.spec_gate import DEFAULT_REQUIRED_FIELDS, lint_proposal, proposal_from_scr
+
+    names = [repo.name for repo in platform.repos]
+    mapping = proposal_from_scr(body, subject=title)
+    # `outcome` is assigned at authoring, so a proposer cannot supply it (the
+    # same narrowing `otaman propose` applies when it prints the score).
+    required = tuple(f for f in DEFAULT_REQUIRED_FIELDS if f != "outcome")
+    result = lint_proposal(mapping, platform_repos=names, required_fields=required)
+    # Every declared repo the Routing section names, wherever in the prose: a
+    # repo left out here would lose its owner as a critic. One-word names are
+    # ordinary words too, so those count only as core's extractor found them.
+    routing = str(mapping.get("routing") or "")
+    named = [
+        n for n in names if "-" in n and re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", routing)
+    ]
+    affected = [r for r in mapping.get("affected_repos") or [] if r in names]
+    return result, list(dict.fromkeys(affected + named))
+
+
+def _result_command(root: Path, request: str) -> str:
+    return (
+        f"{shlex.quote(sys.executable)} -m otaman_plugin.spec_critique_dispatch result "
+        f"{shlex.quote(str(root))} {request} --findings findings.json"
+    )
+
+
+def dispatch_critique(
+    otaman_root: Path | str,
+    proposal: str,
+    *,
+    sensitivity: str | None = None,
+    next_pass: bool = False,
+) -> DispatchReport:
+    """Run the gate for one filed proposal and request the critique(s).
+
+    *proposal* is the ``spec-change-request`` message stem (or path). Calling
+    again is safe: it reports ``already-dispatched``. *next_pass* asks for the
+    second and last pass. *sensitivity* defaults to the message's
+    ``sensitivity:`` field. Raises :class:`CritiqueError` when the proposal or
+    the program cannot be read, or the bus refuses a message.
+    """
+    root = Path(otaman_root).resolve()
+    config, platform = _load_program(root)
+    bus = _bus(root, config)
+    path = _find_message(bus, proposal)
+    front, body = _split(path.read_text(encoding="utf-8"))
+    if front.get("type") != "spec-change-request":
+        raise CritiqueError(f"{path.name} is not a spec-change-request")
+    stem = path.stem
+    proposer = str(front.get("from") or "")
+    sensitivity = sensitivity or front.get("sensitivity") or None
+    match = re.search(r"^## Subject:\s*(?:Spec change request:\s*)?(.+?)\s*$", body, re.MULTILINE)
+    if not match:
+        raise CritiqueError(f"{path.name} has no '## Subject:' line")
+    title = match.group(1)
+
+    done = _requests_for(bus, stem)
+    last = max(done, default=0)
+    if last and not next_pass:
+        records = [record for _, record in done[last]]
+        return DispatchReport(
+            "already-dispatched",
+            stem,
+            title,
+            pass_index=last,
+            policy=records[0].get("policy"),
+            critics=tuple(record.get("critic", "") for record in records),
+            requests=tuple(name for name, _ in done[last]),
+        )
+    pass_index = last + 1
     if pass_index > MAX_PASSES:
-        return None
+        return DispatchReport(
+            "pass-limit",
+            stem,
+            title,
+            reason=f"{MAX_PASSES} critique passes already requested; a third is refused",
+        )
 
+    lint, affected = _stage1(body, title, platform)
+    if not stage1_passed(lint):
+        return DispatchReport(
+            "stage1-failed",
+            stem,
+            title,
+            score=lint.score,
+            layers=(
+                Layer("deterministic", "ran", reason=f"score {lint.score}/100, failed"),
+                Layer("critic", "not-run", reason="Stage 1 did not pass"),
+                Layer("human", "pending"),
+            ),
+            findings=tuple(f"{f.level}: {f.message} [{f.code}]" for f in lint.findings),
+        )
+
+    gates = _load_gates(root)
     choice = select_critic(
-        platform,
-        affected_repos,
-        proposer=proposer,
-        config=gates,
-        hook=hook,
-        exclude=frozenset(previous_critics),
-        sensitivity=sensitivity,
-        agent_roles=agent_roles,
-        target_role=target_role,
+        platform, affected, proposer=proposer, config=gates, sensitivity=sensitivity
     )
-    if not choice.selected:
-        return None
-    critic = choice.critic
+    # Every affected owner reviews; any other policy names one critic's worth.
+    critics = choice.critics if choice.policy == "stakeholder-affected" else choice.critics[:1]
+    why = ""
+    if not critics:
+        why = choice.reason or "no eligible critic"
+        if choice.missing_inputs:
+            why += f" (undeclared: {', '.join(choice.missing_inputs)})"
+        if choice.dropped_uncleared:
+            why += f" (no clearance for {sensitivity!r}: {', '.join(choice.dropped_uncleared)})"
 
-    return build_critique_dispatch(
-        change=change,
-        critic=critic,
-        pass_index=pass_index,
-        proposal_summary=proposal_summary,
+    layers = [Layer("deterministic", "ran", reason=f"score {lint.score}/100")]
+    peer = "cleared-peer" if sensitivity == COFOUNDER_ONLY else "critic"
+    if sensitivity == COFOUNDER_ONLY:
+        stack_reason = why
+        if gates is not None and SPEC_CRITIQUE_HOOK in gates.hooks:
+            context = build_context(
+                platform, affected_repos=tuple(affected), proposer=proposer, sensitivity=sensitivity
+            )
+            stack = cofounder_stack(
+                gates, context, hook=SPEC_CRITIQUE_HOOK, self_critique_agent=proposer or None
+            )
+            stack_reason = next(
+                (x.reason for x in stack.layers if x.layer == "cleared-peer" and x.reason), why
+            )
+        if proposer and proposer != "human":
+            layers.append(Layer("self-critique", "requested", (proposer,)))
+        else:
+            layers.append(Layer("self-critique", "not-run", reason="no proposing agent"))
+    else:
+        stack_reason = why
+    layers.append(
+        Layer(peer, "requested", critics)
+        if critics
+        else Layer(peer, "not-run", reason=stack_reason)
     )
+    layers.append(Layer("human", "pending"))
+
+    requests: list[str] = []
+    for critic in critics:
+        dispatch = build_critique_dispatch(
+            change=title, critic=critic, pass_index=pass_index, proposal_summary=body.strip()
+        )
+        record = (
+            f"## Gate record\n\nproposal: {stem}\nproposer: {proposer}\npass: {pass_index}\n"
+            f"policy: {choice.policy}\ncritic: {critic}\n"
+            + (f"sensitivity: {sensitivity}\n" if sensitivity else "")
+        )
+
+        def write(text: str, critic: str = critic, dispatch: CritiqueDispatch = dispatch) -> Path:
+            return _write_message(
+                bus,
+                recipient=critic,
+                slug=f"critique-request-{title}",
+                frontmatter={"type": dispatch.type},
+                subject=dispatch.subject,
+                body=text,
+            )
+
+        written = write(f"{record}\n{dispatch.body}")
+        # The command names the request, which has a name only once written.
+        written.write_text(
+            written.read_text(encoding="utf-8")
+            + "\n## Return the result\n\nWrite `findings.json` as "
+            '`[{"item": 1, "result": "pass|fail|comment", "note": "..."}]` '
+            "(one entry per rubric item), then run:\n\n"
+            f"    {_result_command(root, written.stem)}\n",
+            encoding="utf-8",
+        )
+        requests.append(written.stem)
+
+    new_record = not last
+    if new_record and sensitivity == COFOUNDER_ONLY and proposer and proposer != "human":
+        _write_message(
+            bus,
+            recipient=proposer,
+            slug=f"self-critique-{title}",
+            frontmatter={"type": "review-request"},
+            subject=f"self-critique: {title}",
+            body=(
+                f"Your proposal `{stem}` is {COFOUNDER_ONLY}. Layer 2 of its review is yours: "
+                f"check it against `{CONSTITUTION_SKILL_ID}` and amend what fails."
+            ),
+        )
+
+    report = DispatchReport(
+        "dispatched" if critics else "no-critic",
+        stem,
+        title,
+        pass_index=pass_index if critics else 0,
+        policy=choice.policy,
+        critics=critics,
+        requests=tuple(requests),
+        layers=tuple(layers),
+        reason=why,
+        score=lint.score,
+    )
+    # A tenant that declared this gate is told when part of it did not run.
+    declared = gates is not None and SPEC_CRITIQUE_HOOK in gates.hooks
+    slug = f"critique-not-run-{title}"
+    from otaman_core.bus_stem import slugify
+
+    if declared and report.not_run and not list(bus.glob(f"*-{slugify(slug, max_len=60)}*.md")):
+        _write_message(
+            bus,
+            recipient="human",
+            slug=slug,
+            frontmatter={"type": "info"},
+            subject=f"Critique layers not run: {title}",
+            body=f"proposal: {stem}\n\n{report.render()}",
+        )
+    return report
+
+
+# -- entry point 2: the way back -------------------------------------------
+
+
+def record_critique_result(
+    otaman_root: Path | str,
+    request: str,
+    findings: list[CritiqueFinding],
+    *,
+    constitution_version: str,
+) -> Path:
+    """Write the ``spec-proposal-critique-result`` for one critique request.
+
+    Critic, proposer, pass and policy come from the request, not from the
+    caller. The subject carries the proposal title, which is what the console
+    matches a proposal row on. Refuses a second result for the same request,
+    and a caller whose ``OTAMAN_AGENT`` is not the requested critic.
+    """
+    root = Path(otaman_root).resolve()
+    config, _platform = _load_program(root)
+    bus = _bus(root, config)
+    path = _find_message(bus, request)
+    text = path.read_text(encoding="utf-8")
+    record = _gate_record(text)
+    if not {"proposal", "critic", "pass", "policy"} <= set(record):
+        raise CritiqueError(f"{path.name} is not a critique request")
+    critic = record["critic"]
+    caller = os.environ.get("OTAMAN_AGENT")
+    if caller and caller != critic:
+        raise CritiqueError(f"this request is for {critic}, not {caller}")
+    if not findings:
+        raise CritiqueError("no findings — a critique that checked nothing has no verdict")
+    bad = sorted({f.result for f in findings} - {"pass", "fail", "comment"})
+    if bad:
+        raise CritiqueError(f"finding result must be pass, fail or comment, got {bad}")
+    marker = f"request: {path.stem}\n"
+    for existing in bus.glob("*critique-result*.md"):
+        if marker in existing.read_text(encoding="utf-8"):
+            raise CritiqueError(f"a result for {path.stem} is already on the bus: {existing.name}")
+
+    subject_line = re.search(r"spec-critique-request: (.+) \(pass \d+/\d+\)", text)
+    if not subject_line:
+        raise CritiqueError(f"{path.name} has no critique-request subject")
+    title = subject_line.group(1)
+    proposer = record.get("proposer") or "human"
+    result = build_critique_result(
+        change=title,
+        proposer=proposer,
+        critic=critic,
+        pass_index=int(record["pass"]),
+        constitution_version=constitution_version,
+        findings=findings,
+        policy=record["policy"],
+    )
+    # Findings quote the proposal, so a cofounder-only result is not copied on.
+    cc = () if record.get("sensitivity") == COFOUNDER_ONLY else result.cc
+    body = f"{result.body}\nproposal: {record['proposal']}\nrequest: {path.stem}\n"
+
+    def write(stem_recipient: str, extra: Mapping[str, Any]) -> Path:
+        return _write_message(
+            bus,
+            sender=critic,
+            recipient=result.to,
+            stem_recipient=stem_recipient,
+            slug=f"critique-result-{title}",
+            frontmatter={"type": result.type, **({"cc": list(cc)} if cc else {}), **extra},
+            subject=result.subject,
+            body=body,
+        )
+
+    written = write(result.to, {})
+    for recipient in cc:
+        if recipient not in (result.to, critic):
+            write(recipient, {"x-cc": True})
+    return written
+
+
+def constitution_version() -> str | None:
+    """The ``version:`` of the rubric skill shipped beside this package."""
+    here = Path(__file__).resolve()
+    for base in (here.parent, here.parents[2]):
+        skill = base / "skills" / "spec-critique-constitution" / "SKILL.md"
+        if skill.is_file():
+            found = re.search(r"^version:\s*(\S+)", skill.read_text(encoding="utf-8"), re.MULTILINE)
+            return found.group(1) if found else None
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Exit 0 done, 3 no critique requested (stated why), 2 error."""
+    parser = argparse.ArgumentParser(prog="python -m otaman_plugin.spec_critique_dispatch")
+    commands = parser.add_subparsers(dest="command", required=True)
+    send = commands.add_parser("dispatch", help="request the critique of a filed proposal")
+    send.add_argument("root")
+    send.add_argument("proposal", help="spec-change-request message stem")
+    send.add_argument("--sensitivity")
+    send.add_argument("--next-pass", action="store_true")
+    send.add_argument("--json", action="store_true")
+    back = commands.add_parser("result", help="record a critic's findings")
+    back.add_argument("root")
+    back.add_argument("request", help="critique request message stem")
+    back.add_argument("--findings", required=True, help="JSON file, or - for stdin")
+    back.add_argument("--constitution-version", default=constitution_version())
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "dispatch":
+            report = dispatch_critique(
+                args.root, args.proposal, sensitivity=args.sensitivity, next_pass=args.next_pass
+            )
+            print(json.dumps(asdict(report), indent=2) if args.json else report.render())
+            return 0 if report.status in ("dispatched", "already-dispatched") else 3
+        if not args.constitution_version:
+            raise CritiqueError("constitution version unknown; pass --constitution-version")
+        raw = (
+            sys.stdin.read()
+            if args.findings == "-"
+            else Path(args.findings).read_text(encoding="utf-8")
+        )
+        findings = [
+            CritiqueFinding(int(x["item"]), str(x["result"]), str(x["note"]))
+            for x in json.loads(raw)
+        ]
+        written = record_critique_result(
+            args.root, args.request, findings, constitution_version=args.constitution_version
+        )
+        print(f"recorded: {written.name}")
+        return 0
+    except (CritiqueError, OSError, KeyError, TypeError, ValueError) as exc:
+        print(f"ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
 
 
 __all__ = [
@@ -299,11 +796,21 @@ __all__ = [
     "MAX_PASSES",
     "VERDICTS",
     "CritiqueDispatch",
+    "CritiqueError",
     "CritiqueFinding",
     "CritiqueResultMessage",
+    "DispatchReport",
+    "Layer",
     "build_critique_dispatch",
     "build_critique_result",
     "derive_verdict",
+    "constitution_version",
     "dispatch_critique",
+    "main",
+    "record_critique_result",
     "stage1_passed",
 ]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

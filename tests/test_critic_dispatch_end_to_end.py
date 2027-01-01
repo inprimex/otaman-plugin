@@ -1,0 +1,272 @@
+"""spec-proposal-constitutional-gate 2.1 / critic-selection-policy 2.1.
+
+From a filed spec-change-request to a verdict on the console row, through the
+entry points themselves. The previous tests called ``dispatch_critique`` with
+hand-built objects; nothing in any repo called it at all.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from otaman_core import validate_message as vm
+
+from otaman_plugin import spec_critique_dispatch as scd
+
+REPO = Path(__file__).resolve().parent.parent
+REPOS = {
+    "otaman-cli": "cli-agent",
+    "otaman-core": "core-agent",
+    "otaman-plugin": "plugin-agent",
+    "otaman-bridge": "bridge-agent",
+    "otaman-strategy": "cofounder-agent",
+}
+GATES = """\
+clearances:
+  cofounder-agent: [cofounder-only]
+roles:
+  core-agent: [critic]
+  plugin-agent: [critic]
+hooks:
+  spec-proposal-critique:
+    primary: stakeholder-affected
+    fallback: role-based
+    target-role: critic
+    sensitivity-overrides:
+      cofounder-only: sensitivity-scoped
+"""
+SECTIONS = (
+    "Problem as observed",
+    "Evidence",
+    "Impact",
+    "Proposed direction",
+    "Scope boundary",
+    "Routing",
+    "Workaround in use",
+)
+
+
+@pytest.fixture
+def result_type_registered(monkeypatch):
+    """otaman-core does not list the result type yet; these tests assume it does."""
+    monkeypatch.setattr(vm, "VALID_TYPES", {*vm.VALID_TYPES, scd.CRITIQUE_RESULT_TYPE})
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch):
+    monkeypatch.delenv("OTAMAN_AGENT", raising=False)
+    meta = tmp_path / "meta"
+    meta.mkdir()
+    repos = "".join(
+        f"  - {{name: {name}, path: ../{name}, owner: {owner}}}\n" for name, owner in REPOS.items()
+    )
+    (meta / "platform.yaml").write_text(f"project: t\nversion: '1.0'\nrepos:\n{repos}")
+    (meta / "verification-gates.yaml").write_text(GATES)
+    (meta / ".agents" / "bus" / "active").mkdir(parents=True)
+    return meta
+
+
+def bus(root: Path) -> Path:
+    return root / ".agents" / "bus" / "active"
+
+
+def file_scr(root, *, sender="cli-agent", routing="otaman-cli (the verb).", evidence="measured."):
+    stem = f"20270101T000000-{sender}-to-human-spec-change-request"
+    text = {"Routing": routing, "Evidence": evidence}
+    sections = "".join(f"### {name}\n\n{text.get(name, 'x.')}\n\n" for name in SECTIONS)
+    (bus(root) / f"{stem}.md").write_text(
+        f"---\nid: {stem}\nfrom: {sender}\nto: human\npriority: high\n"
+        "type: spec-change-request\ntimestamp: 2027-01-01T00:00:00Z\nstatus: pending\n---\n\n"
+        f"## Subject: Spec change request: add paging to users\n\n{sections}"
+    )
+    return stem
+
+
+def requests(root):
+    return sorted(bus(root).glob("*critique-request*.md"))
+
+
+def recipients(root):
+    return sorted(p.name.split("-to-")[1].split("-critique")[0] for p in requests(root))
+
+
+class TestDispatch:
+    def test_writes_a_valid_request_that_records_the_policy(self, root):
+        report = scd.dispatch_critique(root, file_scr(root))
+        assert (report.status, report.policy) == ("dispatched", "role-based")
+        [request] = requests(root)
+        text = request.read_text()
+        assert vm.validate_message(request)[0] == []
+        assert "type: review-request" in text
+        assert "policy: role-based" in text
+        assert "add paging to users" in text and "otaman-cli (the verb)." in text
+        assert f"result {root} {request.stem}" in text
+
+    def test_three_affected_repos_get_all_their_owners(self, root):
+        stem = file_scr(
+            root,
+            sender="bridge-agent",
+            routing="otaman-cli (verb); otaman-core (rule). Then otaman-plugin follows.",
+        )
+        report = scd.dispatch_critique(root, stem)
+        assert report.policy == "stakeholder-affected"
+        assert sorted(report.critics) == ["cli-agent", "core-agent", "plugin-agent"]
+        assert recipients(root) == ["cli-agent", "core-agent", "plugin-agent"]
+
+    def test_the_proposer_never_reviews_their_own(self, root):
+        stem = file_scr(root, routing="otaman-cli (a); otaman-core (b).")
+        assert scd.dispatch_critique(root, stem).critics == ("core-agent",)
+
+    def test_calling_again_asks_nobody_twice_and_a_third_pass_is_refused(self, root):
+        stem = file_scr(root)
+        scd.dispatch_critique(root, stem)
+        assert scd.dispatch_critique(root, stem).status == "already-dispatched"
+        assert len(requests(root)) == 2 - 1
+        assert scd.dispatch_critique(root, stem, next_pass=True).pass_index == 2
+        third = scd.dispatch_critique(root, stem, next_pass=True)
+        assert third.status == "pass-limit"
+        assert len(requests(root)) == 2
+
+    def test_stage1_failure_requests_nothing_and_says_so(self, root):
+        report = scd.dispatch_critique(root, file_scr(root, evidence="TODO"))
+        assert report.status == "stage1-failed"
+        assert any("placeholder" in f for f in report.findings)
+        assert "critic: not-run" in report.render()
+        assert requests(root) == []
+
+    def test_no_config_is_a_stated_reason_and_writes_nothing(self, root):
+        (root / "verification-gates.yaml").unlink()
+        stem = file_scr(root)
+        before = set(bus(root).iterdir())
+        report = scd.dispatch_critique(root, stem)
+        assert (report.status, report.reason) == ("no-critic", "no-config")
+        assert set(bus(root).iterdir()) == before
+
+    def test_broken_config_is_an_error(self, root):
+        (root / "verification-gates.yaml").write_text("nonsense: 1\n")
+        with pytest.raises(scd.CritiqueError, match="does not parse"):
+            scd.dispatch_critique(root, file_scr(root))
+
+    def test_cofounder_only_renders_every_layer(self, root):
+        stem = file_scr(root)
+        report = scd.dispatch_critique(root, stem, sensitivity="cofounder-only")
+        assert report.critics == ("cofounder-agent",)
+        assert [(x.layer, x.state) for x in report.layers] == [
+            ("deterministic", "ran"),
+            ("self-critique", "requested"),
+            ("cleared-peer", "requested"),
+            ("human", "pending"),
+        ]
+
+    def test_no_cleared_peer_is_rendered_and_nothing_reaches_the_uncleared(self, root):
+        stem = file_scr(root, sender="cofounder-agent", routing="otaman-strategy (deck).")
+        report = scd.dispatch_critique(root, stem, sensitivity="cofounder-only")
+        assert report.status == "no-critic"
+        [layer] = report.not_run
+        assert layer.layer == "cleared-peer" and "clearance" in layer.reason
+        assert requests(root) == []
+        [note] = bus(root).glob("*critique-not-run*.md")
+        assert "to: human" in note.read_text() and "cleared-peer: not-run" in note.read_text()
+        assert vm.validate_message(note)[0] == []
+
+
+def findings(result="pass"):
+    return [scd.CritiqueFinding(1, result, "because")]
+
+
+class TestTheWayBack:
+    def test_result_reaches_what_the_console_parses(self, root, result_type_registered):
+        from otaman_cli.spec_gate_surface import parse_critique
+
+        scd.dispatch_critique(root, file_scr(root))
+        [request] = requests(root)
+        written = scd.record_critique_result(
+            root, request.stem, findings("fail"), constitution_version="1.0.0"
+        )
+        text = written.read_text()
+        parsed = parse_critique(text)
+        assert (parsed.verdict, parsed.critic, parsed.pass_index) == ("fail", "core-agent", 1)
+        assert "policy: role-based" in text
+        # The console joins on the title appearing in the proposal's subject.
+        assert "## Subject: Critique: add paging to users — fail" in text
+        assert "to: cli-agent" in text
+        assert list(bus(root).glob("*-to-spec-agent-critique-result*.md"))
+
+    def test_cofounder_only_result_is_not_copied_on(self, root, result_type_registered):
+        scd.dispatch_critique(root, file_scr(root), sensitivity="cofounder-only")
+        [request] = requests(root)
+        scd.record_critique_result(root, request.stem, findings(), constitution_version="1.0.0")
+        assert not list(bus(root).glob("*-to-spec-agent-*"))
+
+    def test_second_result_and_wrong_caller_are_refused(
+        self, root, result_type_registered, monkeypatch
+    ):
+        scd.dispatch_critique(root, file_scr(root))
+        [request] = requests(root)
+        monkeypatch.setenv("OTAMAN_AGENT", "cli-agent")
+        with pytest.raises(scd.CritiqueError, match="for core-agent"):
+            scd.record_critique_result(root, request.stem, findings(), constitution_version="1")
+        monkeypatch.setenv("OTAMAN_AGENT", "core-agent")
+        scd.record_critique_result(root, request.stem, findings(), constitution_version="1")
+        with pytest.raises(scd.CritiqueError, match="already"):
+            scd.record_critique_result(root, request.stem, findings(), constitution_version="1")
+
+    def test_an_unregistered_type_is_refused_not_slipped_past_the_validator(
+        self, root, monkeypatch
+    ):
+        monkeypatch.setattr(vm, "VALID_TYPES", vm.VALID_TYPES - {scd.CRITIQUE_RESULT_TYPE})
+        scd.dispatch_critique(root, file_scr(root))
+        [request] = requests(root)
+        with pytest.raises(scd.CritiqueError, match="Unknown type"):
+            scd.record_critique_result(root, request.stem, findings(), constitution_version="1")
+        assert not list(bus(root).glob("*critique-result*"))
+
+
+def _module(*args):
+    env = {**os.environ, "PYTHONPATH": str(REPO / "src")}
+    env.pop("OTAMAN_AGENT", None)
+    return subprocess.run(
+        [sys.executable, "-m", "otaman_plugin.spec_critique_dispatch", *args],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_command_line_exit_codes_and_json(root):
+    stem = file_scr(root)
+    done = _module("dispatch", str(root), stem, "--json")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["critics"] == ["core-agent"]
+    assert _module("dispatch", str(root), "nope").returncode == 2
+    (root / "verification-gates.yaml").unlink()
+    for path in requests(root):
+        path.unlink()
+    assert _module("dispatch", str(root), stem).returncode == 3
+
+
+def test_mcp_propose_requests_the_critique(root, monkeypatch):
+    from otaman_plugin.servers import bus_server
+
+    monkeypatch.setattr(bus_server, "_find_project_root", lambda cwd: root)
+    monkeypatch.setattr(bus_server, "_get_agent_identity", lambda r, cwd: "cli-agent")
+    tool = getattr(bus_server.otaman_propose, "fn", bus_server.otaman_propose)
+    result = tool(
+        cwd=str(root),
+        title="add paging",
+        problem="p happened",
+        evidence="measured it",
+        impact="users",
+        direction="page it",
+        scope="only users",
+        routing="otaman-cli (verb).",
+        workaround="n/a because none is needed",
+    )
+    assert result.get("proposed") is True, result
+    assert "critique dispatched" in result["critique"], result["critique"]
+    assert len(requests(root)) == 1

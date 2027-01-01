@@ -256,6 +256,9 @@ class CriticChoice:
 
     critic: str | None = None
     policy: str | None = None
+    #: Everyone the policy selected, `critic` first. `stakeholder-affected`
+    #: names one critic per owner of each affected repo.
+    critics: tuple[str, ...] = ()
     reason: str | None = None
     excluded_proposer: bool = False
     fell_back: bool = False
@@ -354,6 +357,7 @@ def select_critic(
 
     return CriticChoice(
         critic=remaining[0] if remaining else None,
+        critics=remaining,
         policy=result.policy,
         reason=reason,
         excluded_proposer=bool(getattr(result, "excluded_proposer", False)),

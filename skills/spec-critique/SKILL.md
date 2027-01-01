@@ -1,6 +1,6 @@
 ---
 name: spec-critique
-description: "The Stage-2 Constitutional critic for the spec-proposal gate (spec-proposal-constitutional-gate, JTBD-57). Invoked ONLY inside a critic-session dispatch — a fresh Claude Code session belonging to a fleet agent whose own repo is NOT in the proposal's affected_repos, with zero shared context with the proposer. Applies the spec-critique-constitution rubric and emits a spec-proposal-critique-result bus message. Do not self-invoke on your own proposals or outside a dispatch."
+description: "The Stage-2 Constitutional critic for the spec-proposal gate (spec-proposal-constitutional-gate, JTBD-57). Invoked ONLY for a spec-critique-request addressed to you, in a fresh Claude Code session with zero shared context with the proposer; you are never the proposer. Applies the spec-critique-constitution rubric and emits a spec-proposal-critique-result bus message. Do not self-invoke on your own proposals or outside a dispatch."
 triggers:
   - "spec-critique-request"
   - "critique this proposal"
@@ -20,9 +20,10 @@ context; there is none to ask for, by design.
 
 1. Confirm the dispatch message names **you** (your agent identity) as the
    critic, not the proposer.
-2. Confirm your own owned repo is **not** in the proposal's
-   `affected_repos`. If it is, STOP and reply to the dispatcher that this
-   assignment violates D4 — do not critique your own scope.
+2. Confirm you did **not** write the proposal. If you did, STOP and say so.
+   Your repo may be one the proposal affects: the `stakeholder-affected`
+   policy selects the affected owners on purpose (the request's Gate record
+   names the policy).
 3. Confirm the dispatch states a `pass_index` of 1 or 2. A `pass_index`
    outside that range is a dispatcher bug — STOP and report it rather than
    critiquing anyway (the 2-pass cap is a hard structural limit, D2).
@@ -47,27 +48,23 @@ context; there is none to ask for, by design.
 ## Emitting the result
 
 Comment, never block (D1): your job is to produce the record, not to
-approve or reject anything. Send the result via `otaman send`:
+approve or reject anything. Write your findings to `findings.json`:
 
-```
-otaman send <proposer> --cc spec-agent --type spec-proposal-critique-result \
-  --subject "Critique: <change-name> — <verdict>" \
-  --body "<the findings block, see spec-critique-constitution's Output shape>"
+```json
+[{"item": 1, "result": "pass", "note": "..."}]
 ```
 
-Include in the body: `verdict`, `constitution_version`, the per-item
-`findings` list, and `pass_index`. If `spec-proposal-critique-result` is
-not yet a registered bus message type on this fleet, `otaman send` will
-print a warning and still deliver the message — that is expected (a known,
-already-flagged shared-contracts registry gap, see plugin-agent's
-`spec-proposal-critique-result-registry-gap` note); do not switch to `info`
-to silence the warning, the type is what downstream tooling (`otaman-cli`
-1.3) matches on.
+then run the command under **Return the result** in the request. It writes
+the `spec-proposal-critique-result` message: the verdict is derived from your
+findings, and the critic, pass and policy come from the request, so do not
+compose the message yourself or send it with `otaman send`. If the command
+reports that the bus refuses the message type, report that to the human and
+stop; do not resend it under another type.
 
 ## Rules
 
-- **Never** critique a proposal whose `affected_repos` includes your own
-  repo — refuse the dispatch instead (see eligibility check above).
+- **Never** critique your own proposal — refuse the request instead (see
+  eligibility check above).
 - **Never** exceed 2 passes for the same change. If asked for a 3rd pass,
   refuse and say why.
 - **Never** treat a `fail` verdict as a reason to block anything yourself
