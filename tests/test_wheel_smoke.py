@@ -180,3 +180,100 @@ def test_find_maestro_root_is_defined_for_a_wheel_installed_hook(fresh_venv_pyth
         timeout=30,
     )
     assert "DEFINED" in probe.stdout, probe.stderr
+
+
+# ---------------------------------------------------------------------------
+# The critic's way back, from an installed wheel: a wheel carries no skills/, so
+# a command that took the constitution version from there failed on every install.
+
+
+@pytest.fixture(scope="module")
+def critique_python(tmp_path_factory, wheel_path):
+    """A venv outside the repo holding the built wheel and a core that lists the type."""
+    base = tmp_path_factory.mktemp("critique-venv")
+    core = base / "otaman-core"
+    shutil.copytree(
+        CORE_ROOT, core, ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "dist")
+    )
+    validator = core / "src" / "otaman_core" / "validate_message.py"
+    text = validator.read_text(encoding="utf-8")
+    if '"spec-proposal-critique-result"' not in text:  # not registered by core yet
+        assert "VALID_TYPES = {\n" in text
+        validator.write_text(
+            text.replace(
+                "VALID_TYPES = {\n", 'VALID_TYPES = {\n    "spec-proposal-critique-result",\n'
+            ),
+            encoding="utf-8",
+        )
+    python = base / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    for command in (
+        ["uv", "venv", str(base / "venv")],
+        ["uv", "pip", "install", "--python", str(python), str(wheel_path), str(core)],
+    ):
+        subprocess.run(command, check=True, capture_output=True, text=True, timeout=180)
+    return python
+
+
+def test_dispatch_then_the_printed_command_work_from_the_wheel(critique_python, tmp_path):
+    root = tmp_path / "meta"
+    bus = root / ".agents" / "bus" / "active"
+    bus.mkdir(parents=True)
+    (root / "platform.yaml").write_text(
+        "project: t\nversion: '1.0'\nrepos:\n"
+        "  - {name: otaman-cli, path: ../cli, owner: cli-agent}\n"
+        "  - {name: otaman-core, path: ../core, owner: core-agent}\n",
+        encoding="utf-8",
+    )
+    (root / "verification-gates.yaml").write_text(
+        "roles:\n  core-agent: [critic]\n  cli-agent: [critic]\nhooks:\n"
+        "  spec-proposal-critique:\n    primary: stakeholder-affected\n"
+        "    fallback: role-based\n    target-role: critic\n",
+        encoding="utf-8",
+    )
+    sections = "".join(
+        f"### {name}\n\n{'otaman-core (rule).' if name == 'Routing' else 'measured.'}\n\n"
+        for name in (
+            "Problem as observed",
+            "Evidence",
+            "Impact",
+            "Proposed direction",
+            "Scope boundary",
+            "Routing",
+            "Workaround in use",
+        )
+    )
+    stem = "20270101T000000-cli-agent-to-human-spec-change-request"
+    (bus / f"{stem}.md").write_text(
+        f"---\nid: {stem}\nfrom: cli-agent\nto: human\npriority: high\n"
+        "type: spec-change-request\ntimestamp: 2027-01-01T00:00:00Z\nstatus: pending\n---\n\n"
+        f"## Subject: Spec change request: add paging\n\n{sections}",
+        encoding="utf-8",
+    )
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "OTAMAN_AGENT")}
+
+    sent = subprocess.run(
+        [critique_python, "-m", "otaman_plugin.spec_critique_dispatch", "dispatch", root, stem],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert sent.returncode == 0, sent.stdout + sent.stderr
+    [request] = bus.glob("*critique-request*.md")
+    [command] = [
+        line.strip()
+        for line in request.read_text(encoding="utf-8").splitlines()
+        if "otaman_plugin.spec_critique_dispatch result" in line
+    ]
+    (tmp_path / "findings.json").write_text(
+        '{"constitution_version": "9.9.9", '
+        '"findings": [{"item": 1, "result": "pass", "note": "n"}]}',
+        encoding="utf-8",
+    )
+    # Exactly as printed, through the shell.
+    back = subprocess.run(
+        command, shell=True, cwd=tmp_path, env=env, capture_output=True, text=True
+    )
+    assert back.returncode == 0, back.stdout + back.stderr
+    [result] = bus.glob("*-to-cli-agent-critique-result*.md")
+    assert "constitution_version: '9.9.9'" in result.read_text(encoding="utf-8")

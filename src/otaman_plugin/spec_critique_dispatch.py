@@ -19,13 +19,14 @@ cannot run is reported, and the proposal stays in the human queue.
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import os
 import re
 import shlex
 import sys
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -280,7 +281,8 @@ class DispatchReport:
 
     ``status`` is ``dispatched``, ``already-dispatched``, ``stage1-failed``,
     ``pass-limit`` or ``no-critic`` (then ``reason`` is one of
-    ``critic_selection``'s reason codes).
+    ``critic_selection``'s reason codes). ``fallback`` is empty unless the
+    hook's fallback policy was used; then it says why.
     """
 
     status: str
@@ -294,6 +296,7 @@ class DispatchReport:
     reason: str = ""
     score: int | None = None
     findings: tuple[str, ...] = ()
+    fallback: str = ""
 
     @property
     def not_run(self) -> tuple[Layer, ...]:
@@ -308,6 +311,8 @@ class DispatchReport:
         if self.pass_index:
             head += f" (pass {self.pass_index}/{MAX_PASSES})"
         lines = [head]
+        if self.fallback:
+            lines.append(f"  fallback: {self.fallback}")
         if self.reason:
             lines.append(f"  reason: {self.reason}")
         lines += [f"  {layer.render()}" for layer in self.layers]
@@ -456,14 +461,20 @@ def _stage1(body: str, title: str, platform: Any) -> tuple[LintResult, list[str]
     # same narrowing `otaman propose` applies when it prints the score).
     required = tuple(f for f in DEFAULT_REQUIRED_FIELDS if f != "outcome")
     result = lint_proposal(mapping, platform_repos=names, required_fields=required)
-    # Every declared repo the Routing section names, wherever in the prose: a
-    # repo left out here would lose its owner as a critic. One-word names are
-    # ordinary words too, so those count only as core's extractor found them.
+    # With `known_repos`, core matches every declared name, one-word ones too.
+    # Asked for separately: that reading drops undeclared names, and the lint
+    # above has to see them to report `unknown-repo`.
+    if "known_repos" in inspect.signature(proposal_from_scr).parameters:
+        by_name = proposal_from_scr(body, subject=title, known_repos=frozenset(names))
+        return result, list(by_name.get("affected_repos") or [])
+    affected = [r for r in mapping.get("affected_repos") or [] if r in names]
+    # An older core reads the Routing section by position. Add the declared
+    # repos named elsewhere in it, so their owners are not lost as critics.
+    # One-word names are ordinary words too, so those count only as core found them.
     routing = str(mapping.get("routing") or "")
     named = [
         n for n in names if "-" in n and re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", routing)
     ]
-    affected = [r for r in mapping.get("affected_repos") or [] if r in names]
     return result, list(dict.fromkeys(affected + named))
 
 
@@ -472,6 +483,39 @@ def _quote(path: Path | str) -> str:
     if os.name == "nt":
         return f'"{Path(path).as_posix()}"'
     return shlex.quote(str(path))
+
+
+def _fallback_reason(
+    platform: Any,
+    gates: Any,
+    affected: list[str],
+    *,
+    proposer: str,
+    sensitivity: str | None,
+    used: str | None,
+) -> str:
+    """Why the first policy picked nobody and *used* was applied instead."""
+    from otaman_core.verification_gates import select_critics
+
+    hook = gates.hooks[SPEC_CRITIQUE_HOOK]
+    primary = hook.sensitivity_overrides.get(sensitivity, hook.primary)
+    # The same selection without the fallback, so core says what happened.
+    alone = replace(gates, hooks={SPEC_CRITIQUE_HOOK: replace(hook, fallback=None)})
+    context = build_context(
+        platform, affected_repos=tuple(affected), proposer=proposer, sensitivity=sensitivity
+    )
+    first = select_critics(alone, SPEC_CRITIQUE_HOOK, context)
+    if primary == "stakeholder-affected" and not affected:
+        why = "no declared repo was recognised in the Routing section"
+    elif first.could_not_evaluate:
+        why = f"undeclared input: {', '.join(first.could_not_evaluate)}"
+    elif first.dropped_uncleared:
+        why = f"no clearance for {sensitivity!r}: {', '.join(first.dropped_uncleared)}"
+    elif first.excluded_proposer:
+        why = f"it selected only the proposer, {proposer}, who cannot review their own proposal"
+    else:
+        why = "it selected nobody"
+    return f"{primary} picked no critic ({why}); {used} was used instead"
 
 
 def _result_command(root: Path, request: str) -> str:
@@ -523,6 +567,7 @@ def dispatch_critique(
             policy=records[0].get("policy"),
             critics=tuple(record.get("critic", "") for record in records),
             requests=tuple(name for name, _ in done[last]),
+            fallback=records[0].get("fallback", ""),
         )
     pass_index = last + 1
     if pass_index > MAX_PASSES:
@@ -562,6 +607,17 @@ def dispatch_critique(
         if choice.dropped_uncleared:
             why += f" (no clearance for {sensitivity!r}: {', '.join(choice.dropped_uncleared)})"
 
+    fallback = ""
+    if choice.fell_back:
+        fallback = _fallback_reason(
+            platform,
+            gates,
+            affected,
+            proposer=proposer,
+            sensitivity=sensitivity,
+            used=choice.policy,
+        )
+
     layers = [Layer("deterministic", "ran", reason=f"score {lint.score}/100")]
     peer = "cleared-peer" if sensitivity == COFOUNDER_ONLY else "critic"
     if sensitivity == COFOUNDER_ONLY:
@@ -598,6 +654,7 @@ def dispatch_critique(
             f"## Gate record\n\nproposal: {stem}\nproposer: {proposer}\npass: {pass_index}\n"
             f"policy: {choice.policy}\ncritic: {critic}\n"
             + (f"sensitivity: {sensitivity}\n" if sensitivity else "")
+            + (f"fallback: {fallback}\n" if fallback else "")
         )
 
         def write(text: str, critic: str = critic, dispatch: CritiqueDispatch = dispatch) -> Path:
@@ -615,8 +672,10 @@ def dispatch_critique(
         written.write_text(
             written.read_text(encoding="utf-8")
             + "\n## Return the result\n\nWrite `findings.json` as "
-            '`[{"item": 1, "result": "pass|fail|comment", "note": "..."}]` '
-            "(one entry per rubric item), then run:\n\n"
+            '`{"constitution_version": "...", "findings": '
+            '[{"item": 1, "result": "pass|fail|comment", "note": "..."}]}` '
+            "with one finding per rubric item. The version is the `version:` of the "
+            "`spec-critique-constitution` skill you actually applied. Then run:\n\n"
             f"    {_result_command(root, written.stem)}\n",
             encoding="utf-8",
         )
@@ -647,6 +706,7 @@ def dispatch_critique(
         layers=tuple(layers),
         reason=why,
         score=lint.score,
+        fallback=fallback,
     )
     # A tenant that declared this gate is told when part of it did not run.
     declared = gates is not None and SPEC_CRITIQUE_HOOK in gates.hooks
@@ -741,15 +801,27 @@ def record_critique_result(
     return written
 
 
-def constitution_version() -> str | None:
-    """The ``version:`` of the rubric skill shipped beside this package."""
-    here = Path(__file__).resolve()
-    for base in (here.parent, here.parents[2]):
-        skill = base / "skills" / "spec-critique-constitution" / "SKILL.md"
-        if skill.is_file():
-            found = re.search(r"^version:\s*(\S+)", skill.read_text(encoding="utf-8"), re.MULTILINE)
-            return found.group(1) if found else None
-    return None
+def _read_findings(raw: str, flag: str | None) -> tuple[list[CritiqueFinding], str]:
+    """The findings and the constitution version the critic says they applied.
+
+    Only the critic knows which copy of the rubric was read, so this install's
+    copy (a wheel carries none) is never used as a default.
+    """
+    data = json.loads(raw)
+    stated = data.get("constitution_version") if isinstance(data, dict) else None
+    items = data["findings"] if isinstance(data, dict) else data
+    if stated and flag and str(stated) != flag:
+        raise CritiqueError(
+            f"findings say constitution {stated}, --constitution-version says {flag}"
+        )
+    version = str(stated or flag or "").strip()
+    if not version:
+        raise CritiqueError(
+            'the findings file must state "constitution_version": the version of the '
+            "spec-critique-constitution skill you applied"
+        )
+    findings = [CritiqueFinding(int(x["item"]), str(x["result"]), str(x["note"])) for x in items]
+    return findings, version
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -766,7 +838,7 @@ def main(argv: list[str] | None = None) -> int:
     back.add_argument("root")
     back.add_argument("request", help="critique request message stem")
     back.add_argument("--findings", required=True, help="JSON file, or - for stdin")
-    back.add_argument("--constitution-version", default=constitution_version())
+    back.add_argument("--constitution-version", help="if the findings file does not state it")
     args = parser.parse_args(argv)
     try:
         if args.command == "dispatch":
@@ -775,19 +847,14 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps(asdict(report), indent=2) if args.json else report.render())
             return 0 if report.status in ("dispatched", "already-dispatched") else 3
-        if not args.constitution_version:
-            raise CritiqueError("constitution version unknown; pass --constitution-version")
         raw = (
             sys.stdin.read()
             if args.findings == "-"
             else Path(args.findings).read_text(encoding="utf-8")
         )
-        findings = [
-            CritiqueFinding(int(x["item"]), str(x["result"]), str(x["note"]))
-            for x in json.loads(raw)
-        ]
+        findings, version = _read_findings(raw, args.constitution_version)
         written = record_critique_result(
-            args.root, args.request, findings, constitution_version=args.constitution_version
+            args.root, args.request, findings, constitution_version=version
         )
         print(f"recorded: {written.name}")
         return 0
@@ -811,7 +878,6 @@ __all__ = [
     "build_critique_dispatch",
     "build_critique_result",
     "derive_verdict",
-    "constitution_version",
     "dispatch_critique",
     "main",
     "record_critique_result",

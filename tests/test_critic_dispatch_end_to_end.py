@@ -7,6 +7,7 @@ hand-built objects; nothing in any repo called it at all.
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import subprocess
@@ -275,3 +276,94 @@ def test_mcp_propose_requests_the_critique(root, monkeypatch):
     assert result.get("proposed") is True, result
     assert "critique dispatched" in result["critique"], result["critique"]
     assert len(requests(root)) == 1
+
+
+def _core_with_known_repos(monkeypatch):
+    """Give the installed core the `known_repos` keyword when it lacks it."""
+    from otaman_core import spec_gate
+
+    real = spec_gate.proposal_from_scr
+    if "known_repos" in inspect.signature(real).parameters:
+        return
+
+    def with_known_repos(body, openspec=None, *, subject=None, known_repos=None):
+        mapping = real(body, openspec, subject=subject)
+        if known_repos:
+            mapping["affected_repos"] = spec_gate._repos_from_routing(
+                mapping.get("routing", ""), known_repos=frozenset(known_repos)
+            )
+        return mapping
+
+    monkeypatch.setattr(spec_gate, "proposal_from_scr", with_known_repos)
+
+
+def _one_word_program(root):
+    (root / "platform.yaml").write_text(
+        "project: t\nversion: '1.0'\nrepos:\n"
+        "  - {name: app, path: ../app, owner: app-agent}\n"
+        "  - {name: specs, path: ../specs, owner: spec-agent}\n",
+        encoding="utf-8",
+    )
+    return file_scr(root, sender="app-agent", routing="app and specs change.")
+
+
+class TestOneWordRepoNames:
+    def test_owner_of_a_one_word_repo_is_selected(self, root, monkeypatch):
+        _core_with_known_repos(monkeypatch)
+        report = scd.dispatch_critique(root, _one_word_program(root))
+        assert (report.policy, report.critics) == ("stakeholder-affected", ("spec-agent",))
+        assert report.fallback == ""
+
+    def test_an_undeclared_repo_is_still_reported(self, root, monkeypatch):
+        _core_with_known_repos(monkeypatch)
+        stem = file_scr(root, routing="otaman-cli (a); otaman-nope (b).")
+        report = scd.dispatch_critique(root, stem)
+        assert report.status == "stage1-failed"
+        assert any("unknown-repo" in finding for finding in report.findings)
+
+    def test_a_core_without_the_keyword_behaves_as_before(self, root, monkeypatch):
+        from otaman_core import spec_gate
+
+        real = spec_gate.proposal_from_scr
+
+        def without(body, openspec=None, *, subject=None):
+            return real(body, openspec, subject=subject)
+
+        monkeypatch.setattr(spec_gate, "proposal_from_scr", without)
+        report = scd.dispatch_critique(root, _one_word_program(root))
+        assert report.policy == "role-based"
+        assert "no declared repo was recognised" in report.fallback
+
+
+class TestFallbackIsVisible:
+    def test_report_says_why_and_still_says_it_on_the_next_call(self, root):
+        stem = file_scr(root)  # cli-agent proposes a change to its own repo only
+        first = scd.dispatch_critique(root, stem)
+        expected = (
+            "stakeholder-affected picked no critic (it selected only the proposer, cli-agent, "
+            "who cannot review their own proposal); role-based was used instead"
+        )
+        assert first.fallback == expected
+        assert f"  fallback: {expected}" in first.render()
+        assert scd.dispatch_critique(root, stem).fallback == expected
+
+    def test_no_fallback_no_line(self, root):
+        stem = file_scr(root, routing="otaman-cli (a); otaman-core (b).")
+        assert "fallback" not in scd.dispatch_critique(root, stem).render()
+
+
+class TestConstitutionVersion:
+    def test_the_critics_version_is_recorded(self):
+        raw = '{"constitution_version": "2.3.0", "findings": []}'
+        assert scd._read_findings(raw, None)[1] == "2.3.0"
+
+    @pytest.mark.parametrize(
+        "raw,flag",
+        [
+            ('[{"item": 1, "result": "pass", "note": "n"}]', None),
+            ('{"constitution_version": "1.0.0", "findings": []}', "2.0.0"),
+        ],
+    )
+    def test_missing_or_contradicting_version_is_refused(self, raw, flag):
+        with pytest.raises(scd.CritiqueError, match="constitution"):
+            scd._read_findings(raw, flag)

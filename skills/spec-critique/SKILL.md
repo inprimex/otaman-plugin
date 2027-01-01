@@ -51,7 +51,8 @@ Comment, never block (D1): your job is to produce the record, not to
 approve or reject anything. Write your findings to `findings.json`:
 
 ```json
-[{"item": 1, "result": "pass", "note": "..."}]
+{"constitution_version": "<the version: you read>",
+ "findings": [{"item": 1, "result": "pass", "note": "..."}]}
 ```
 
 then run the command under **Return the result** in the request. It writes
