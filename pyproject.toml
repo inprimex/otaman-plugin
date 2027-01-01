@@ -66,6 +66,7 @@ packages = ["src/otaman_plugin"]
 "scripts/spec-change-hook.sh" = "src/otaman_plugin/scripts/spec-change-hook.sh"
 "scripts/post-commit-hook.sh" = "src/otaman_plugin/scripts/post-commit-hook.sh"
 "scripts/check-branch.sh"    = "src/otaman_plugin/scripts/check-branch.sh"
+"scripts/spec-lifecycle-hook.py" = "src/otaman_plugin/scripts/spec-lifecycle-hook.py"
 "scripts/_resolve.sh"        = "src/otaman_plugin/scripts/_resolve.sh"
 "scripts/map-tasks.py"       = "src/otaman_plugin/scripts/map-tasks.py"
 "scripts/observers_resolve.py" = "src/otaman_plugin/scripts/observers_resolve.py"

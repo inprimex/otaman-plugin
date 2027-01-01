@@ -18,6 +18,8 @@ import pytest
 from otaman_plugin.doctor_checks import run_all_checks
 
 REPO = Path(__file__).resolve().parent.parent
+GATE_HOOKS = ("pre-commit", "pre-merge-commit", "pre-push", "post-merge")
+SPECS_REPO_LINE = "  - {name: specs, path: ../specs, owner: spec-agent, tech: docs}\n"
 PLATFORM = """\
 project: throwaway
 version: "1.0"
@@ -139,6 +141,99 @@ class TestDoctorProbesInstalledHook:
         hook = program.parent / "app" / ".git" / "hooks" / "post-commit"
         hook.write_text("#!/bin/sh\necho mine\n")
         assert _shim_findings(program) == []
+
+
+class TestDoctorProbesGateHooks:
+    """The lifecycle gate hooks in the specs repo get the same scrutiny."""
+
+    def _hooks(self, program, tmp_path) -> Path:
+        assert _init(_tree(tmp_path), program).returncode == 0
+        return program.parent / "specs" / ".git" / "hooks"
+
+    def _errors(self, program, name: str) -> list[str]:
+        return [
+            w.message
+            for w in _shim_findings(program)
+            if w.severity == "error" and w.repo == "specs" and f"hooks/{name}:" in w.message
+        ]
+
+    @pytest.mark.parametrize("name", GATE_HOOKS)
+    def test_non_executable(self, program, tmp_path, name):
+        (self._hooks(program, tmp_path) / name).chmod(0o644)
+        assert any("executable" in m for m in self._errors(program, name))
+
+    @pytest.mark.parametrize("name", GATE_HOOKS)
+    def test_missing_gate_script(self, program, tmp_path, name):
+        hook = self._hooks(program, tmp_path) / name
+        hook.write_text(hook.read_text().replace("spec-lifecycle-hook.py", "gone.py"))
+        assert any("does not exist" in m for m in self._errors(program, name))
+
+    @pytest.mark.parametrize("name", GATE_HOOKS)
+    def test_removed_or_replaced_hook(self, program, tmp_path, name):
+        (self._hooks(program, tmp_path) / name).write_text("#!/bin/sh\nexit 0\n")
+        assert any("gate is gone" in m for m in self._errors(program, name))
+
+    def test_script_that_cannot_load(self, program, tmp_path):
+        self._hooks(program, tmp_path)
+        (tmp_path / "tree" / "scripts" / "spec-lifecycle-hook.py").write_text("def (:\n")
+        assert any("cannot load" in m for m in self._errors(program, "pre-push"))
+
+    def test_program_folder_moved(self, program, tmp_path):
+        hooks = self._hooks(program, tmp_path)
+        hook = hooks / "pre-push"
+        hook.write_text(hook.read_text().replace(str(program), str(program) + "-old"))
+        assert any("no platform.yaml" in m for m in self._errors(program, "pre-push"))
+
+    def test_specs_repo_outside_repos_list_is_not_reported(self, program, tmp_path):
+        # Its pre-commit then carries the gate block alone.
+        platform = program / "platform.yaml"
+        platform.write_text(PLATFORM.replace(SPECS_REPO_LINE, ""))
+        self._hooks(program, tmp_path)
+        assert _shim_findings(program) == []
+
+
+class TestDoctorReportsAPlainMergeThatCanSlipPast:
+    def _findings(self, meta: Path, code: str):
+        return [w for w in run_all_checks(meta) if w.code == code]
+
+    def _block(self, meta: Path) -> None:
+        platform = meta / "platform.yaml"
+        platform.write_text(platform.read_text() + "spec_policy: {enforcement: block}\n")
+
+    def _specs_git(self, meta: Path, *args: str) -> None:
+        subprocess.run(["git", "-C", str(meta.parent / "specs"), *args], check=True)
+
+    def test_healthy_install_has_none(self, program, tmp_path):
+        self._block(program)
+        assert _init(_tree(tmp_path), program).returncode == 0
+        assert self._findings(program, "SPEC_GATE_FF_CONFIG") == []
+        assert self._findings(program, "SPEC_GATE_NOT_INSTALLED") == []
+
+    @pytest.mark.parametrize("key", ["merge.ff", "pull.ff"])
+    def test_missing_and_different_values(self, program, tmp_path, key):
+        _init(_tree(tmp_path), program)
+        self._specs_git(program, "config", "--unset", key)
+        [missing] = self._findings(program, "SPEC_GATE_FF_CONFIG")
+        assert f"{key} is not set" in missing.message and missing.severity == "warn"
+        self._block(program)
+        self._specs_git(program, "config", key, "true")
+        [different] = self._findings(program, "SPEC_GATE_FF_CONFIG")
+        assert f"{key} is true" in different.message and different.severity == "error"
+
+    def test_gates_absent_in_block_mode(self, program):
+        assert self._findings(program, "SPEC_GATE_NOT_INSTALLED") == []  # warn mode
+        self._block(program)
+        [finding] = self._findings(program, "SPEC_GATE_NOT_INSTALLED")
+        assert finding.severity == "error" and finding.repo == "specs"
+
+
+def test_a_gate_that_cannot_be_installed_fails_init(program, tmp_path):
+    specs = program.parent / "specs"
+    subprocess.run(["git", "-C", str(specs), "config", "core.hooksPath", "x"], check=True)
+    result = _init(_tree(tmp_path), program)
+    assert result.returncode == 1
+    assert "spec lifecycle gates NOT installed" in result.stderr
+    assert "Done." not in result.stdout
 
 
 class TestMapTasksWithoutPlatformYaml:

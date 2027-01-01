@@ -31,10 +31,14 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+
+from otaman_plugin import spec_gate_git_config
 
 try:
     import yaml
@@ -316,6 +320,10 @@ _SHIM_BLOCK_RE = re.compile(
 _SHIM_TARGET_RE = re.compile(r'if \[ -f "(?P<target>[^"]+)" \]')
 _SHIM_HINT = "Re-run `otaman init --update` to rewrite the hook."
 
+#: The specs-repo hooks that carry the spec lifecycle gates, and their block.
+_GATE_HOOKS = ("pre-commit", "pre-merge-commit", "pre-push", "post-merge")
+_GATE_KIND = "spec-lifecycle-hook"
+
 
 def check_installed_shims(otaman_root: Path) -> list[DoctorWarning]:
     """NSS-1: probe the hook installed in each repo, not only the plugin tree.
@@ -337,9 +345,90 @@ def check_installed_shims(otaman_root: Path) -> list[DoctorWarning]:
     for repo_name, repo_path in repos:
         repo_dir = otaman_root / repo_path
         if (repo_dir / ".git").is_dir():
-            for hook_name in ("post-commit", "pre-commit"):
+            for hook_name in ("post-commit", *_GATE_HOOKS):
                 out.extend(_probe_shim(repo_name, repo_dir, hook_name))
+            out.extend(_probe_missing_gates(repo_name, repo_dir))
+    if specs_path:
+        name = next(
+            (n for n, path in repos if path.rstrip("/") == str(specs_path).rstrip("/")), "specs"
+        )
+        out.extend(_probe_gate_setup(name, otaman_root / str(specs_path), config))
     return out
+
+
+def _probe_gate_setup(
+    repo_name: str, specs_dir: Path, config: dict[str, Any]
+) -> list[DoctorWarning]:
+    """The specs repo as a whole: are the gates there, and can a merge slip past?"""
+    if not (specs_dir / ".git").exists():
+        return []
+
+    def finding(severity: str, code: str, message: str, hint: str) -> DoctorWarning:
+        return DoctorWarning(
+            severity=severity, code=code, message=message, hint=hint, repo=repo_name
+        )
+
+    policy = config.get("spec_policy")
+    blocking = isinstance(policy, dict) and policy.get("enforcement") == "block"
+    try:
+        common = subprocess.run(
+            ["git", "-C", str(specs_dir), "rev-parse", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        ).stdout.strip()
+        installed = any(
+            f":{_GATE_KIND}:begin" in _hook_text(specs_dir / common / "hooks" / name)
+            for name in _GATE_HOOKS
+        )
+        values = [
+            (key, wanted, lost, spec_gate_git_config.local_value(specs_dir, key))
+            for key, wanted, lost in spec_gate_git_config.SETTINGS
+        ]
+    except (OSError, subprocess.SubprocessError):
+        return [
+            finding(
+                "info",
+                "SPEC_GATE_NOT_CHECKED",
+                "git could not be asked about the spec lifecycle gates",
+                "This is 'did not check', not 'checked clean'.",
+            )
+        ]
+
+    if not installed:
+        if not blocking:
+            return []
+        return [
+            finding(
+                "error",
+                "SPEC_GATE_NOT_INSTALLED",
+                "the spec lifecycle gates are not installed, although "
+                "spec_policy.enforcement is 'block'",
+                _SHIM_HINT,
+            )
+        ]
+    out = []
+    for key, wanted, lost, current in values:
+        if current is not None and spec_gate_git_config.matches(current, wanted):
+            continue
+        state = "is not set" if current is None else f"is {current}, not {wanted}"
+        out.append(
+            finding(
+                "error" if blocking else "warn",
+                "SPEC_GATE_FF_CONFIG",
+                f"{key} {state} in this repo: {lost}",
+                f"git -C {specs_dir} config {key} {wanted}",
+            )
+        )
+    return out
+
+
+def _hook_text(hook: Path) -> str:
+    try:
+        return hook.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
 
 
 def _probe_shim(repo_name: str, repo_dir: Path, hook_name: str) -> list[DoctorWarning]:
@@ -405,12 +494,21 @@ def _probe_shim(repo_name: str, repo_dir: Path, hook_name: str) -> list[DoctorWa
                 )
             )
 
+    blocks = list(_SHIM_BLOCK_RE.finditer(text))
+    gates = [b.group("body") for b in blocks if b.group("kind") == _GATE_KIND]
+    for body in gates:
+        broken = _probe_gate_block(body)
+        if broken:
+            severity, message = broken
+            code = "NSS1_HOOK_SHIM_BROKEN" if severity == "error" else "NSS1_HOOK_SHIM_NOT_CHECKED"
+            out.append(finding(severity, code, f"spec lifecycle gate: {message}"))
     targets = [
         m.group("target")
-        for block in _SHIM_BLOCK_RE.finditer(text)
+        for block in blocks
+        if block.group("kind") != _GATE_KIND
         for m in _SHIM_TARGET_RE.finditer(block.group("body"))
     ]
-    if not targets:
+    if not targets and not gates:
         out.append(
             finding(
                 "info",
@@ -441,6 +539,74 @@ def _probe_shim(repo_name: str, repo_dir: Path, hook_name: str) -> list[DoctorWa
                     )
                 )
     return out
+
+
+def _probe_gate_block(body: str) -> tuple[str, str] | None:
+    """``(severity, why)`` when a lifecycle gate block cannot run its gate.
+
+    The block quotes its paths for the shell, so they are read back with
+    ``shlex``. The script is loaded by the python the hook would use, without
+    running it: a gate that cannot load only says NOT CHECKED at commit time.
+    """
+    try:
+        script_word = re.search(r"^if \[ -f (.+?) \] && command -v", body, re.MULTILINE)
+        python_word = re.search(r"^_otm_py=(.+)$", body, re.MULTILINE)
+        call = next(line for line in body.splitlines() if " --root " in line)
+        words = shlex.split(call)
+        root = Path(words[words.index("--root") + 1])
+        script = Path(shlex.split(script_word.group(1))[0])
+        python = shlex.split(python_word.group(1))[0]
+    except (AttributeError, IndexError, StopIteration, ValueError):
+        return "info", "its call could not be read by this check"
+
+    if not script.is_file():
+        return "error", f"calls {script}, which does not exist — nothing is checked"
+    if not (root / "platform.yaml").is_file():
+        return "error", f"points at {root}, which has no platform.yaml — nothing is checked"
+    interpreter = shutil.which(python) or shutil.which("python3")
+    if interpreter is None:
+        return "error", f"neither {python} nor python3 can be run — nothing is checked"
+    probe = "import runpy, sys, yaml; runpy.run_path(sys.argv[1], run_name='probe')"
+    try:
+        result = subprocess.run(
+            [interpreter, "-c", probe, str(script)],
+            cwd=script.parent,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "info", f"{script.name} could not be probed ({exc})"
+    if result.returncode != 0:
+        lines = result.stderr.strip().splitlines()
+        why = lines[-1] if lines else f"exit {result.returncode}"
+        return "error", f"{script.name} cannot load under {interpreter}: {why}"
+    return None
+
+
+def _probe_missing_gates(repo_name: str, repo_dir: Path) -> list[DoctorWarning]:
+    """A repo with some gate hooks but not all four: one was removed or replaced."""
+    missing = []
+    installed = 0
+    for hook_name in _GATE_HOOKS:
+        text = _hook_text(repo_dir / ".git" / "hooks" / hook_name)
+        if f":{_GATE_KIND}:begin" in text:
+            installed += 1
+        else:
+            missing.append(hook_name)
+    if not installed:
+        return []
+    return [
+        DoctorWarning(
+            severity="error",
+            code="NSS1_HOOK_SHIM_BROKEN",
+            message=f"installed hooks/{name}: the spec lifecycle gate is gone from this hook",
+            hint=_SHIM_HINT,
+            repo=repo_name,
+        )
+        for name in missing
+    ]
 
 
 def _plugin_scripts_dir() -> Path | None:
