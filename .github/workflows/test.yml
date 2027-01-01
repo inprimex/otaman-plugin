@@ -139,14 +139,6 @@ jobs:
           repository: inprimex/otaman-cli
           path: workspace/otaman-cli
 
-      # Read by the plugin-to-runner seam test only (not installed). It skips
-      # while this checkout has no critic sessions.
-      - name: Checkout otaman-runner (sibling — critic session seam test)
-        uses: actions/checkout@v7
-        with:
-          repository: inprimex/otaman-runner
-          path: workspace/otaman-runner
-
       - name: Generate workspace pyproject.toml
         shell: bash
         working-directory: workspace
