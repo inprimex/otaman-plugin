@@ -72,17 +72,9 @@ else
 fi
 
 # Best-effort Telegram notification — silent if no daemon is running.
-if command -v python3 >/dev/null 2>&1; then
-    _PY="python3"
-elif command -v py >/dev/null 2>&1; then
-    _PY="py -3"
-elif command -v python >/dev/null 2>&1; then
-    _PY="python"
-else
-    _PY=""
-fi
-if [[ -n "$_PY" ]]; then
-    ${_PY} "$HOOK_DIR/../scripts/afk.py" _send-event cleared \
+export PYTHONSAFEPATH=1
+if _PY="$(resolve_otaman_python "$HOOK_DIR/.." otaman_bridge.afk)"; then
+    "$_PY" -m otaman_bridge.afk _send-event cleared \
         --source "${PRIOR_SOURCE:-}" \
         --reason "new Claude session started" \
         >/dev/null 2>&1 &
