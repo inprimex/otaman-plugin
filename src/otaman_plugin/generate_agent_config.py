@@ -96,6 +96,22 @@ def _inert_hook_error(hook_source: Path) -> tuple[str | None, str | None]:
     return None, None
 
 
+def _dead_hook_error(hook_target: Path, repo_name: str) -> str | None:
+    """ERROR when the hook file otaman would add to cannot start at all.
+
+    The file is left as it is: its first line is the user's.
+    """
+    from otaman_plugin.hook_liveness import dead_interpreter
+
+    why = dead_interpreter(hook_target)
+    if why is None:
+        return None
+    return (
+        f"ERROR: {repo_name}/.git/hooks/{hook_target.name}: {why}. "
+        "Nothing was added to it; fix its first line and re-run."
+    )
+
+
 def _backup_existing(path: Path) -> Path | None:
     """Snapshot an existing file to <path>.bak before overwrite. Returns the
     .bak path if a backup was made, else None.
@@ -1454,6 +1470,10 @@ def install_spec_change_hook(project_root: Path, config: dict[str, Any]) -> str 
     if error:
         return f"{error}; refusing to report the spec-change hook as installed"
 
+    dead = _dead_hook_error(hook_target, specs_path_str)
+    if dead:
+        return dead
+
     # If there's an existing post-commit hook, chain ours after it
     if hook_target.exists():
         existing = hook_target.read_text(encoding="utf-8")
@@ -1543,6 +1563,10 @@ def install_repo_post_commit_hooks(project_root: Path, config: dict[str, Any]) -
         hooks_dir.mkdir(parents=True, exist_ok=True)
 
         hook_target = hooks_dir / "post-commit"
+        dead = _dead_hook_error(hook_target, repo["name"])
+        if dead:
+            results.append(dead)
+            continue
         marker = "# maestro:post-commit-hook"  # legacy: pre-rebrand reference
         hook_call = _repo_hook_call_block(hook_source, marker)
 
@@ -1636,6 +1660,10 @@ fi
         hooks_dir.mkdir(parents=True, exist_ok=True)
 
         hook_target = hooks_dir / "pre-commit"
+        dead = _dead_hook_error(hook_target, repo["name"])
+        if dead:
+            results.append(dead)
+            continue
 
         if hook_target.exists():
             existing = hook_target.read_text(encoding="utf-8")

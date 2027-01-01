@@ -1,0 +1,1 @@
+- `otaman init` now fails, and names the hook, when a git hook it would add to starts with a `#!` line naming a program that is not there; it no longer reports such a hook as installed. `otaman doctor` reports it too, including an otaman hook whose first line was changed later. (Not checked on Windows.)

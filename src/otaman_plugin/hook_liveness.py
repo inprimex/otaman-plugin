@@ -19,6 +19,7 @@ short bash, and returns a verdict. No I/O beyond the probe itself.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -135,6 +136,44 @@ def _resolve_sh_for(hook_path: Path) -> Path | None:
         if candidate.is_file():
             return candidate
     return None
+
+
+def dead_interpreter(hook: Path) -> str | None:
+    """Why git cannot start *hook*: its shebang names a program that is not there.
+
+    ``None`` when it can start, and when there is no shebang (git then uses
+    ``sh``). Not judged on Windows, where Git reads the shebang itself and looks
+    the program up by name on its own PATH.
+    """
+    if os.name == "nt":
+        return None
+    try:
+        with open(hook, "rb") as handle:
+            first = handle.readline(4096)
+    except OSError:
+        return None
+    if not first.startswith(b"#!"):
+        return None
+    # Only blanks separate: a CR from a Windows line ending is part of the name,
+    # which is exactly why such a hook does not start.
+    words = [os.fsdecode(w) for w in first[2:].rstrip(b"\n").replace(b"\t", b" ").split(b" ") if w]
+    if not words:
+        return None
+
+    program = words[0]
+    # git runs a hook from the top of the work tree.
+    path = hook.parent.parent.parent / program
+    missing = None
+    if not (path.is_file() and os.access(path, os.X_OK)):
+        missing = program
+    elif Path(program).name == "env":
+        named = (w.removeprefix("-S") for w in words[1:])
+        target = next((w for w in named if w and not w.startswith("-") and "=" not in w), None)
+        if target and shutil.which(target) is None:
+            missing = target
+    if missing is None:
+        return None
+    return f"its shebang names {missing!r}, which cannot be run, so git cannot run this hook"
 
 
 def probe_hook_liveness(hook_path: Path) -> Liveness:
