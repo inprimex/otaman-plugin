@@ -451,7 +451,9 @@ def _write_message(
 # -- entry point 1: dispatch -----------------------------------------------
 
 
-def _stage1(body: str, title: str, platform: Any) -> tuple[LintResult, list[str]]:
+def _stage1(
+    body: str, title: str, platform: Any, root: Path | None = None
+) -> tuple[LintResult, list[str]]:
     """Core's lint, and every declared repo the proposal routes to."""
     from otaman_core.spec_gate import DEFAULT_REQUIRED_FIELDS, lint_proposal, proposal_from_scr
 
@@ -460,7 +462,14 @@ def _stage1(body: str, title: str, platform: Any) -> tuple[LintResult, list[str]
     # `outcome` is assigned at authoring, so a proposer cannot supply it (the
     # same narrowing `otaman propose` applies when it prints the score).
     required = tuple(f for f in DEFAULT_REQUIRED_FIELDS if f != "outcome")
-    result = lint_proposal(mapping, platform_repos=names, required_fields=required)
+    # A cited JTBD id resolves against this program's register, not the one
+    # around the working directory. An older core has no way to be told.
+    program = (
+        {"program_root": root}
+        if root and "program_root" in inspect.signature(lint_proposal).parameters
+        else {}
+    )
+    result = lint_proposal(mapping, platform_repos=names, required_fields=required, **program)
     # With `known_repos`, core matches every declared name, one-word ones too.
     # Asked for separately: that reading drops undeclared names, and the lint
     # above has to see them to report `unknown-repo`.
@@ -476,6 +485,26 @@ def _stage1(body: str, title: str, platform: Any) -> tuple[LintResult, list[str]
         n for n in names if "-" in n and re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", routing)
     ]
     return result, list(dict.fromkeys(affected + named))
+
+
+def stage1_report(otaman_root: Path | str, body: str, title: str) -> dict[str, Any]:
+    """The Stage-1 score of a proposal body and the findings that lowered it.
+
+    For the author, at filing time. Never raises: ``score`` is ``None`` and
+    ``text`` says why when the proposal could not be scored.
+    """
+    root = Path(otaman_root).resolve()
+    try:
+        _, platform = _load_program(root)
+        lint, _ = _stage1(body, title, platform, root)
+    except Exception as exc:  # noqa: BLE001 - advisory; the proposal is filed
+        reason = f"{type(exc).__name__}: {exc}"
+        return {"score": None, "findings": [], "text": f"Stage-1 gate: not scored ({reason})"}
+    findings = [f"{f.level}: {f.message} [{f.code}]" for f in lint.findings]
+    text = "\n".join(
+        [f"Stage-1 gate: {lint.score}/100 {lint.tier}", *(f"  {line}" for line in findings)]
+    )
+    return {"score": lint.score, "tier": lint.tier, "findings": findings, "text": text}
 
 
 def _quote(path: Path | str) -> str:
@@ -578,7 +607,7 @@ def dispatch_critique(
             reason=f"{MAX_PASSES} critique passes already requested; a third is refused",
         )
 
-    lint, affected = _stage1(body, title, platform)
+    lint, affected = _stage1(body, title, platform, root)
     if not stage1_passed(lint):
         return DispatchReport(
             "stage1-failed",

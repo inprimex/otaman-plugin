@@ -74,3 +74,24 @@ class TestDeadInterpreter:
         self._hook(program, "app", "post-commit", text)
         assert _init(_tree(tmp_path), program).returncode == 0
         assert self._reported(program) == set()
+
+    @pytest.mark.parametrize("name", nss.GATE_HOOKS)
+    def test_lifecycle_gate_installer_refuses_it(self, program, tmp_path, name):
+        hook = self._hook(program, "specs", name, self.DEAD)
+        result = _init(_tree(tmp_path), program)
+        assert result.returncode == 1
+        assert f"specs/.git/hooks/{name}" in result.stderr
+        assert "Done." not in result.stdout
+        assert "spec-lifecycle-hook" not in hook.read_text()
+        # The other gate hooks are still installed.
+        for other in set(nss.GATE_HOOKS) - {name}:
+            assert "spec-lifecycle-hook" in (hook.parent / other).read_text()
+        assert ("specs", name) in self._reported(program)
+
+    def test_missing_resolver_text_claims_no_installation(self, program, tmp_path):
+        tree = _tree(tmp_path)
+        (tree / "scripts" / "_resolve.sh").unlink()
+        result = _init(tree, program)
+        assert result.returncode == 1
+        assert "would run and do nothing" in result.stdout + result.stderr
+        assert "is installed" not in result.stdout + result.stderr

@@ -34,7 +34,7 @@ from otaman_core.bus_stem import slugify as _slugify
 #: forbade an inline vocabulary fallback in observers_resolve.py (osr 4.1).
 from otaman_core.validate_message import subject_refusal as _subject_refusal
 
-from otaman_plugin.spec_critique_dispatch import dispatch_critique
+from otaman_plugin.spec_critique_dispatch import dispatch_critique, stage1_report
 
 #: Stands in for the filename stem inside the message body until the name is
 #: known. Same device cli's `complete.py` uses for the same reason: the id must
@@ -1793,6 +1793,10 @@ def otaman_propose(
 ) -> dict[str, Any]:
     """Propose a spec change (creates spec-change-request on bus, blocks the agent).
 
+    The result carries ``stage1`` (the gate's score and the findings that
+    lowered it) and ``critique`` (what review was requested). Show both to the
+    person you are working for, as they are.
+
     Use this when you discover a missing endpoint, contract gap, or spec change
     needed during implementation. After proposing, STOP working on the blocked
     feature and switch to other tasks.
@@ -1936,6 +1940,7 @@ status: pending
 
     return {
         "proposed": True,
+        "stage1": stage1_report(root, body, title),
         "critique": critique,
         "message": filepath.stem,
         "agent": agent,

@@ -220,8 +220,15 @@ class TestDoctorReportsAPlainMergeThatCanSlipPast:
         [different] = self._findings(program, "SPEC_GATE_FF_CONFIG")
         assert f"{key} is true" in different.message and different.severity == "error"
 
+    @pytest.mark.parametrize("mode", [None, "warn", "self-waive"])
+    def test_gates_absent_in_other_modes_is_info(self, program, mode):
+        if mode:
+            platform = program / "platform.yaml"
+            platform.write_text(platform.read_text() + f"spec_policy: {{enforcement: {mode}}}\n")
+        [finding] = self._findings(program, "SPEC_GATE_NOT_INSTALLED")
+        assert finding.severity == "info" and f"'{mode or 'warn'}'" in finding.message
+
     def test_gates_absent_in_block_mode(self, program):
-        assert self._findings(program, "SPEC_GATE_NOT_INSTALLED") == []  # warn mode
         self._block(program)
         [finding] = self._findings(program, "SPEC_GATE_NOT_INSTALLED")
         assert finding.severity == "error" and finding.repo == "specs"

@@ -278,6 +278,71 @@ def test_mcp_propose_requests_the_critique(root, monkeypatch):
     assert len(requests(root)) == 1
 
 
+def mcp_propose(root, monkeypatch, **sections):
+    from otaman_plugin.servers import bus_server
+
+    monkeypatch.setattr(bus_server, "_find_project_root", lambda cwd: root)
+    monkeypatch.setattr(bus_server, "_get_agent_identity", lambda r, cwd: "cli-agent")
+    tool = getattr(bus_server.otaman_propose, "fn", bus_server.otaman_propose)
+    given = dict(
+        problem="p happened",
+        evidence="measured it",
+        impact="users",
+        direction="page it",
+        scope="only users",
+        routing="otaman-cli (verb).",
+        workaround="n/a because none is needed",
+    )
+    return tool(cwd=str(root), title="add paging", **{**given, **sections})
+
+
+class TestMcpProposeShowsStageOne:
+    """generated-artifact-quality 2.1 clause 6: the author gets score and findings."""
+
+    def test_the_findings_that_lowered_the_score(self, root, monkeypatch):
+        result = mcp_propose(root, monkeypatch, routing="nosuch-repo")
+        stage1 = result["stage1"]
+        assert stage1["score"] < 100
+        assert any("unknown-repo" in f and "nosuch-repo" in f for f in stage1["findings"])
+        assert f"Stage-1 gate: {stage1['score']}/100 {stage1['tier']}" in stage1["text"]
+        assert "unknown-repo" in stage1["text"]
+        assert "critique stage1-failed" in result["critique"]
+
+    def test_a_clean_proposal_scores_with_no_findings(self, root, monkeypatch):
+        result = mcp_propose(root, monkeypatch)
+        assert (result["stage1"]["score"], result["stage1"]["findings"]) == (100, [])
+        assert "critique dispatched" in result["critique"]
+
+    def test_a_cited_id_is_checked_against_this_programs_register(
+        self, root, monkeypatch, tmp_path
+    ):
+        # The server's working directory is not the program.
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("OTAMAN_STRATEGY_DIR", raising=False)
+        platform = root / "platform.yaml"
+        platform.write_text(
+            platform.read_text()
+            + "  - {name: strategy, path: ../strategy, owner: x}\n"
+            + "program: {registries: {strategy_repo: strategy}}\n"
+        )
+        (tmp_path / "strategy").mkdir()
+        (tmp_path / "strategy" / "outcomes.yaml").write_text("outcomes: [{id: JTBD-1-real}]\n")
+        result = mcp_propose(root, monkeypatch, evidence="measured for JTBD-999.")
+        assert any("JTBD-999" in f for f in result["stage1"]["findings"])
+
+    def test_score_survives_a_critique_that_cannot_be_requested(self, root, monkeypatch):
+        (root / "verification-gates.yaml").write_text("hooks: [")
+        result = mcp_propose(root, monkeypatch)
+        assert result["stage1"]["score"] == 100
+        assert "critique not requested" in result["critique"]
+
+    def test_unscorable_says_so(self, root, monkeypatch):
+        (root / "platform.yaml").write_text("repos: [")
+        result = mcp_propose(root, monkeypatch)
+        assert result["stage1"]["score"] is None
+        assert "not scored" in result["stage1"]["text"]
+
+
 def _core_with_known_repos(monkeypatch):
     """Give the installed core the `known_repos` keyword when it lacks it."""
     from otaman_core import spec_gate
