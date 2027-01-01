@@ -160,12 +160,14 @@ class TestDispatch:
         stem = file_scr(root)
         report = scd.dispatch_critique(root, stem, sensitivity="cofounder-only")
         assert report.critics == ("cofounder-agent",)
+        # Critic sessions are off here, so the peer layer is a running agent's.
         assert [(x.layer, x.state) for x in report.layers] == [
             ("deterministic", "ran"),
             ("self-critique", "requested"),
-            ("cleared-peer", "requested"),
+            ("cleared-peer", "not-run"),
             ("human", "pending"),
         ]
+        assert "asked in a running session" in report.layers[2].reason
 
     def test_no_cleared_peer_is_rendered_and_nothing_reaches_the_uncleared(self, root):
         stem = file_scr(root, sender="cofounder-agent", routing="otaman-strategy (deck).")
