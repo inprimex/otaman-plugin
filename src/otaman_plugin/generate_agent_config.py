@@ -77,6 +77,27 @@ def _find_plugin_script(rel_path: str) -> Path | None:
     return None
 
 
+def _inert_hook_error(hook_source: Path) -> tuple[str | None, str | None]:
+    """``(error, warning)`` for a hook about to be installed.
+
+    no-silent-success: verify the hook RUNS, not that the file exists. haulops
+    had three hooks installed, readable and executable, and totally inert — the
+    wheel shipped the entry points without ``_resolve.sh``, which every one of
+    them sources. A hook that cannot work must not be reported as installed.
+
+    A probe that could not be performed (no bash) is a warning, not an error:
+    "did not check" is its own state.
+    """
+    from otaman_plugin.hook_liveness import probe_hook_liveness
+
+    liveness = probe_hook_liveness(hook_source)
+    if not liveness.performed:
+        return None, f"WARNING: hook liveness NOT CHECKED — {liveness.reason}"
+    if not liveness.ok:
+        return f"ERROR: {liveness.reason}", None
+    return None, None
+
+
 def _backup_existing(path: Path) -> Path | None:
     """Snapshot an existing file to <path>.bak before overwrite. Returns the
     .bak path if a backup was made, else None.
@@ -1429,7 +1450,11 @@ def install_spec_change_hook(project_root: Path, config: dict[str, Any]) -> str 
     hook_source = _find_plugin_script("scripts/spec-change-hook.sh")
 
     if hook_source is None:
-        return "WARNING: spec-change-hook.sh not found (looked in package + dev tree)"
+        return "ERROR: spec-change-hook.sh not found (looked in package + dev tree)"
+
+    error, _warning = _inert_hook_error(hook_source)
+    if error:
+        return f"{error}; refusing to report the spec-change hook as installed"
 
     # If there's an existing post-commit hook, chain ours after it
     if hook_target.exists():
@@ -1489,22 +1514,14 @@ def install_repo_post_commit_hooks(project_root: Path, config: dict[str, Any]) -
     hook_source = _find_plugin_script("scripts/post-commit-hook.sh")
 
     if hook_source is None:
-        results.append("WARNING: post-commit-hook.sh not found (looked in package + dev tree)")
+        results.append("ERROR: post-commit-hook.sh not found (looked in package + dev tree)")
         return results
 
-    # no-silent-success 1.1: verify the hook RUNS, not that the file exists.
-    # haulops had three hooks installed, readable and executable, and totally
-    # inert — the wheel shipped the entry points without `_resolve.sh`, which
-    # every one of them sources. Install reported success; nothing dispatched.
-    # An install-time ERROR is the point: a hook that cannot work must not be
-    # reported as installed.
-    from otaman_plugin.hook_liveness import probe_hook_liveness
-
-    liveness = probe_hook_liveness(hook_source)
-    if not liveness.performed:
-        results.append(f"WARNING: hook liveness NOT CHECKED — {liveness.reason}")
-    elif not liveness.ok:
-        results.append(f"ERROR: {liveness.reason}")
+    error, warning = _inert_hook_error(hook_source)
+    if warning:
+        results.append(warning)
+    if error:
+        results.append(error)
         results.append(
             "ERROR: refusing to report post-commit hooks as installed — they would be inert"
         )
@@ -1583,7 +1600,17 @@ def install_pre_commit_hooks(project_root: Path, config: dict[str, Any]) -> list
     hook_source = _find_plugin_script("scripts/check-branch.sh")
 
     if hook_source is None:
-        results.append("WARNING: check-branch.sh not found (looked in package + dev tree)")
+        results.append("ERROR: check-branch.sh not found (looked in package + dev tree)")
+        return results
+
+    error, warning = _inert_hook_error(hook_source)
+    if warning:
+        results.append(warning)
+    if error:
+        results.append(error)
+        results.append(
+            "ERROR: refusing to report pre-commit hooks as installed — they would be inert"
+        )
         return results
 
     source_posix = hook_source.as_posix()
@@ -2920,9 +2947,29 @@ def main() -> int:
     print(f"Agents: {', '.join(sorted(agents))}")
     if observers:
         print(f"Observers: {', '.join(observers)}")
-    if any(r.startswith("ERROR") for r in lifecycle_results):
-        print("\nFAILED: spec lifecycle gates were NOT installed (see above).", file=sys.stderr)
+
+    # no-silent-success: a run that left a git hook uninstalled did not do its
+    # work, whatever else it wrote — no "Done." and a non-zero exit.
+    hook_errors = [
+        r
+        for r in [
+            hook_result or "",
+            *repo_hook_results,
+            *pre_commit_results,
+            *lifecycle_results,
+        ]
+        if r.startswith("ERROR")
+    ]
+    if hook_errors:
+        print(
+            "\nFAILED: git hooks were NOT installed (the rest of the config was "
+            "generated). Fix the plugin install, then re-run:",
+            file=sys.stderr,
+        )
+        for line in hook_errors:
+            print(f"  {line}", file=sys.stderr)
         return 1
+
     print("\nDone. Run /otaman:check to see if any messages are waiting.")
     return 0
 

@@ -29,7 +29,11 @@ Implements:
 
 from __future__ import annotations
 
+import os
 import re
+import shlex
+import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -306,6 +310,226 @@ def check_installed_hooks_are_live(otaman_root: Path) -> list[DoctorWarning]:
     return out
 
 
+#: A block `otaman init` writes into a git hook, and the script it calls.
+_SHIM_BLOCK_RE = re.compile(
+    r"# maestro:(?P<kind>[a-z-]+):begin(?P<body>.*?)# maestro:(?P=kind):end",  # legacy: marker
+    re.DOTALL,
+)
+_SHIM_TARGET_RE = re.compile(r'if \[ -f "(?P<target>[^"]+)" \]')
+_SHIM_HINT = "Re-run `otaman init --update` to rewrite the hook."
+
+#: The specs-repo hooks that carry the spec lifecycle gates, and their block.
+_GATE_HOOKS = ("pre-commit", "pre-merge-commit", "pre-push", "post-merge")
+_GATE_KIND = "spec-lifecycle-hook"
+
+
+def check_installed_shims(otaman_root: Path) -> list[DoctorWarning]:
+    """NSS-1: probe the hook installed in each repo, not only the plugin tree.
+
+    The shim guards its call with ``if [ -f <script> ]``, so one pointing at a
+    path that has since moved runs nothing and exits 0. The plugin tree can be
+    healthy while every installed hook is dead.
+    """
+    config = _load_yaml(otaman_root / "platform.yaml")
+    repos = [
+        (str(r.get("name") or r["path"]), str(r["path"]))
+        for r in config.get("repos") or []
+        if isinstance(r, dict) and r.get("path") and not r.get("disabled")
+    ]
+    specs_path = (config.get("specs") or {}).get("path")
+    if specs_path and not any(path.rstrip("/") == str(specs_path).rstrip("/") for _, path in repos):
+        repos.append(("specs", str(specs_path)))
+    out: list[DoctorWarning] = []
+    for repo_name, repo_path in repos:
+        repo_dir = otaman_root / repo_path
+        if (repo_dir / ".git").is_dir():
+            for hook_name in ("post-commit", *_GATE_HOOKS):
+                out.extend(_probe_shim(repo_name, repo_dir, hook_name))
+            out.extend(_probe_missing_gates(repo_name, repo_dir))
+    return out
+
+
+def _probe_shim(repo_name: str, repo_dir: Path, hook_name: str) -> list[DoctorWarning]:
+    """Findings for one installed hook file; empty when it carries no block of ours."""
+    from otaman_plugin.hook_liveness import LIVENESS_CHECKED_HOOKS, probe_hook_liveness
+
+    shim = repo_dir / ".git" / "hooks" / hook_name
+    if not shim.is_file():
+        return []
+    label = f"{shim.parent.name}/{hook_name}"
+
+    def finding(severity: str, code: str, message: str, hint: str = _SHIM_HINT) -> DoctorWarning:
+        return DoctorWarning(
+            severity=severity,
+            code=code,
+            message=f"installed {label}: {message}",
+            hint=hint,
+            repo=repo_name,
+        )
+
+    try:
+        text = shim.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [finding("info", "NSS1_HOOK_SHIM_NOT_CHECKED", f"unreadable ({exc})")]
+    if "# maestro:" not in text:  # legacy: marker
+        return []
+
+    out: list[DoctorWarning] = []
+    if os.name != "nt" and not os.access(shim, os.X_OK):
+        out.append(
+            finding(
+                "error",
+                "NSS1_HOOK_SHIM_BROKEN",
+                "not executable, so git never runs it",
+                f"chmod +x {shim}",
+            )
+        )
+
+    try:
+        used = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "--git-path", "hooks"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        out.append(
+            finding(
+                "info",
+                "NSS1_HOOK_SHIM_NOT_CHECKED",
+                "git could not say which hooks directory it uses",
+            )
+        )
+    else:
+        if (repo_dir / used).resolve() != shim.parent.resolve():
+            out.append(
+                finding(
+                    "error",
+                    "NSS1_HOOK_SHIM_BROKEN",
+                    f"git runs hooks from {used} (core.hooksPath), so this one never runs",
+                    "Unset core.hooksPath, or call this hook from the configured directory.",
+                )
+            )
+
+    blocks = list(_SHIM_BLOCK_RE.finditer(text))
+    gates = [b.group("body") for b in blocks if b.group("kind") == _GATE_KIND]
+    for body in gates:
+        broken = _probe_gate_block(body)
+        if broken:
+            severity, message = broken
+            code = "NSS1_HOOK_SHIM_BROKEN" if severity == "error" else "NSS1_HOOK_SHIM_NOT_CHECKED"
+            out.append(finding(severity, code, f"spec lifecycle gate: {message}"))
+    targets = [
+        m.group("target")
+        for block in blocks
+        if block.group("kind") != _GATE_KIND
+        for m in _SHIM_TARGET_RE.finditer(block.group("body"))
+    ]
+    if not targets and not gates:
+        out.append(
+            finding(
+                "info",
+                "NSS1_HOOK_SHIM_NOT_CHECKED",
+                "carries an otaman marker but no call this check can read",
+            )
+        )
+    for target in targets:
+        script = Path(target)
+        if not script.is_file():
+            out.append(
+                finding(
+                    "error",
+                    "NSS1_HOOK_SHIM_BROKEN",
+                    f"calls {target}, which does not exist — the hook runs nothing",
+                )
+            )
+        elif script.name in LIVENESS_CHECKED_HOOKS:
+            verdict = probe_hook_liveness(script)
+            if not verdict.ok:
+                out.append(
+                    finding(
+                        "error" if verdict.performed else "info",
+                        "NSS1_HOOK_SHIM_BROKEN"
+                        if verdict.performed
+                        else "NSS1_HOOK_SHIM_NOT_CHECKED",
+                        verdict.reason,
+                    )
+                )
+    return out
+
+
+def _probe_gate_block(body: str) -> tuple[str, str] | None:
+    """``(severity, why)`` when a lifecycle gate block cannot run its gate.
+
+    The block quotes its paths for the shell, so they are read back with
+    ``shlex``. The script is loaded by the python the hook would use, without
+    running it: a gate that cannot load only says NOT CHECKED at commit time.
+    """
+    try:
+        script_word = re.search(r"^if \[ -f (.+?) \] && command -v", body, re.MULTILINE)
+        python_word = re.search(r"^_otm_py=(.+)$", body, re.MULTILINE)
+        call = next(line for line in body.splitlines() if " --root " in line)
+        words = shlex.split(call)
+        root = Path(words[words.index("--root") + 1])
+        script = Path(shlex.split(script_word.group(1))[0])
+        python = shlex.split(python_word.group(1))[0]
+    except (AttributeError, IndexError, StopIteration, ValueError):
+        return "info", "its call could not be read by this check"
+
+    if not script.is_file():
+        return "error", f"calls {script}, which does not exist — nothing is checked"
+    if not (root / "platform.yaml").is_file():
+        return "error", f"points at {root}, which has no platform.yaml — nothing is checked"
+    interpreter = shutil.which(python) or shutil.which("python3")
+    if interpreter is None:
+        return "error", f"neither {python} nor python3 can be run — nothing is checked"
+    probe = "import runpy, sys, yaml; runpy.run_path(sys.argv[1], run_name='probe')"
+    try:
+        result = subprocess.run(
+            [interpreter, "-c", probe, str(script)],
+            cwd=script.parent,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "info", f"{script.name} could not be probed ({exc})"
+    if result.returncode != 0:
+        lines = result.stderr.strip().splitlines()
+        why = lines[-1] if lines else f"exit {result.returncode}"
+        return "error", f"{script.name} cannot load under {interpreter}: {why}"
+    return None
+
+
+def _probe_missing_gates(repo_name: str, repo_dir: Path) -> list[DoctorWarning]:
+    """A repo with some gate hooks but not all four: one was removed or replaced."""
+    missing = []
+    installed = 0
+    for hook_name in _GATE_HOOKS:
+        try:
+            text = (repo_dir / ".git" / "hooks" / hook_name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            text = ""
+        if f":{_GATE_KIND}:begin" in text:
+            installed += 1
+        else:
+            missing.append(hook_name)
+    if not installed:
+        return []
+    return [
+        DoctorWarning(
+            severity="error",
+            code="NSS1_HOOK_SHIM_BROKEN",
+            message=f"installed hooks/{name}: the spec lifecycle gate is gone from this hook",
+            hint=_SHIM_HINT,
+            repo=repo_name,
+        )
+        for name in missing
+    ]
+
+
 def _plugin_scripts_dir() -> Path | None:
     """Where the installed hooks live — package tree first, then dev tree."""
     here = Path(__file__).resolve().parent
@@ -426,5 +650,6 @@ def run_all_checks(otaman_root: Path) -> list[DoctorWarning]:
     out.extend(check_plugin_dir_consistency(otaman_root))
     out.extend(check_launch_commands_have_continue_flag(otaman_root))
     out.extend(check_installed_hooks_are_live(otaman_root))
+    out.extend(check_installed_shims(otaman_root))
     out.extend(check_runtime_freshness(otaman_root))
     return out
