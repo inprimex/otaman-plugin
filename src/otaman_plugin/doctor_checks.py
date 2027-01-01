@@ -433,7 +433,11 @@ def _hook_text(hook: Path) -> str:
 
 def _probe_shim(repo_name: str, repo_dir: Path, hook_name: str) -> list[DoctorWarning]:
     """Findings for one installed hook file; empty when it carries no block of ours."""
-    from otaman_plugin.hook_liveness import LIVENESS_CHECKED_HOOKS, probe_hook_liveness
+    from otaman_plugin.hook_liveness import (
+        LIVENESS_CHECKED_HOOKS,
+        dead_interpreter,
+        probe_hook_liveness,
+    )
 
     shim = repo_dir / ".git" / "hooks" / hook_name
     if not shim.is_file():
@@ -453,10 +457,17 @@ def _probe_shim(repo_name: str, repo_dir: Path, hook_name: str) -> list[DoctorWa
         text = shim.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         return [finding("info", "NSS1_HOOK_SHIM_NOT_CHECKED", f"unreadable ({exc})")]
-    if "# maestro:" not in text:  # legacy: marker
-        return []
-
     out: list[DoctorWarning] = []
+    # Judged with or without our block: init refuses to add to such a file, so
+    # the marker is exactly what it will not have.
+    dead = dead_interpreter(shim)
+    if dead:
+        out.append(
+            finding("error", "NSS1_HOOK_SHIM_BROKEN", dead, f"Fix the first line of {shim}.")
+        )
+    if "# maestro:" not in text:  # legacy: marker
+        return out
+
     if os.name != "nt" and not os.access(shim, os.X_OK):
         out.append(
             finding(
