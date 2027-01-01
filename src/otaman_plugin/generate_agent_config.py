@@ -2852,7 +2852,7 @@ def main() -> int:
     if hook_errors:
         print(
             "\nFAILED: git hooks were NOT installed (the rest of the config was "
-            "generated). Fix the plugin install, then re-run:",
+            "generated). Fix what is named below, then re-run:",
             file=sys.stderr,
         )
         for line in hook_errors:
