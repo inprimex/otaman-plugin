@@ -817,6 +817,8 @@ def create_bus_messages(
     feature_name: str,
     config: dict[str, Any],
     envelope_section: str = "",
+    *,
+    gate_waived: str | None = None,
 ) -> list[str]:
     """Create bus messages for each agent with their assigned tasks.
 
@@ -826,8 +828,9 @@ def create_bus_messages(
     map_tasks is the actual frontmatter emitter for dispatch assignments,
     cli's own code never writes these files directly). Every assignment
     created in that call carries `x-gate-waived: <slug>` so recipients can
-    see the dispatch proceeded despite an unresolved gate violation. Absent
-    or malformed env value (doesn't match the slug shape otaman-core's
+    see the dispatch proceeded despite an unresolved gate violation. The
+    commit hook has no such caller: `main` passes *gate_waived* itself.
+    Absent or malformed env value (doesn't match the slug shape otaman-core's
     validate_message enforces) is silently treated as no active waiver —
     the normal case.
     """
@@ -836,7 +839,7 @@ def create_bus_messages(
     active_dir.mkdir(parents=True, exist_ok=True)
     (active_dir / "acks").mkdir(exist_ok=True)
 
-    gate_waived = os.environ.get("OTAMAN_GATE_WAIVED", "").strip()
+    gate_waived = gate_waived or os.environ.get("OTAMAN_GATE_WAIVED", "").strip()
     if gate_waived and not _GATE_WAIVED_SLUG.match(gate_waived):
         gate_waived = ""
     gate_waived_line = f"x-gate-waived: {gate_waived}\n" if gate_waived else ""
@@ -921,10 +924,50 @@ Please implement these in your owned repos and send a completion message when do
 GATE_NOT_EVALUATED = "[map-tasks] GATE NOT EVALUATED"
 
 
-def check_dispatch_allowed(tasks_path: Path, config: dict[str, Any]) -> tuple[bool, list[str]]:
+def _violation_slug(violation: str) -> str:
+    """The ``x-gate-waived`` value for *violation*: its phrase before any
+    parenthetical, the same slug ``otaman assign`` stamps."""
+    slug = slugify(violation.split("(", 1)[0], max_len=64, fallback="gate-waived")
+    return slug if _GATE_WAIVED_SLUG.match(slug) else "gate-waived"
+
+
+def _record_waivers(
+    project_root: Path, tasks_path: Path, change: str, violations: list[str]
+) -> None:
+    """One line per waived violation in ``.agents/audit/gate-waivers.jsonl``.
+
+    cli owns the trail's writer and is used when it can be imported. The hook
+    may run under an interpreter without it, so the same line is written here
+    rather than leaving the waiver unrecorded.
+    """
+    from otaman_core.identity import resolve_agent_identity
+
+    actor = resolve_agent_identity(tasks_path.parent, project_root=project_root)
+    entry = {
+        "change": change,
+        "action": "dispatch",
+        "actor": actor or "unknown-agent",
+        "at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        from otaman_cli.gate_audit import append_waivers
+    except ImportError:
+        path = project_root / ".agents" / "audit" / "gate-waivers.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            for violation in violations:
+                f.write(json.dumps({**entry, "violation": violation}, sort_keys=True) + "\n")
+        return
+    append_waivers(project_root, violations=violations, **entry)
+
+
+def check_dispatch_allowed(
+    tasks_path: Path, config: dict[str, Any], waived: list[str] | None = None
+) -> tuple[bool, list[str]]:
     """Consult the dispatch gate for the change owning *tasks_path*.
 
-    Returns ``(may_dispatch, messages)``.
+    Returns ``(may_dispatch, messages)``. When the dispatch proceeds despite a
+    violation, the violations are also appended to *waived*.
 
     spec-lifecycle-enforcement D5: dispatch requires stage >= ``spec-approved``;
     absent it, the configured enforcement MODE decides. This path never
@@ -1060,6 +1103,8 @@ def check_dispatch_allowed(tasks_path: Path, config: dict[str, Any]) -> tuple[bo
             "[map-tasks]   Fix the file, or check the stage with "
             f"`otaman spec gate {tasks_path.parent.name} --at dispatch`."
         )
+    if decision.allowed and waived is not None:
+        waived.extend(violations)
     if decision.allowed:
         lines.append(
             "[map-tasks]   dispatching anyway: spec_policy enforcement is "
@@ -1118,7 +1163,8 @@ def main() -> int:
     config = load_platform_config(project_root)
 
     # Dispatch gate (spec-lifecycle-enforcement D5) — BEFORE any bus write.
-    may_dispatch, gate_lines = check_dispatch_allowed(tasks_path, config)
+    waived: list[str] = []
+    may_dispatch, gate_lines = check_dispatch_allowed(tasks_path, config, waived)
     for line in gate_lines:
         print(line, file=sys.stderr)
     if not may_dispatch:
@@ -1185,7 +1231,25 @@ def main() -> int:
 
     # Create bus messages
     envelope_section, envelope_problems = envelope_block(tasks_path)
-    created = create_bus_messages(project_root, tasks, feature_name, config, envelope_section)
+    # `otaman assign` and `notify-change` run the gate themselves, record the
+    # waiver and pass its slug in OTAMAN_GATE_WAIVED. The commit hook does
+    # neither, so both happen here.
+    waiver_slug = None
+    if waived and not os.environ.get("OTAMAN_GATE_WAIVED", "").strip():
+        waiver_slug = _violation_slug(waived[0])
+    created = create_bus_messages(
+        project_root, tasks, feature_name, config, envelope_section, gate_waived=waiver_slug
+    )
+    if waiver_slug and created:
+        try:
+            _record_waivers(project_root, tasks_path, feature_name, waived)
+        except Exception as exc:  # noqa: BLE001 - assignments are out; say what is missing
+            print(
+                f"[map-tasks] WARNING: {len(created)} assignment(s) sent under a gate waiver "
+                f"that was NOT recorded in .agents/audit/gate-waivers.jsonl "
+                f"({type(exc).__name__}: {exc})",
+                file=sys.stderr,
+            )
 
     # Build report
     report = {
