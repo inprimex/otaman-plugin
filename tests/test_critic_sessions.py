@@ -119,7 +119,8 @@ class TestOff:
         # A running agent is still asked, and is told how to answer.
         [first, _] = messages(root, "*critique-request*.md")
         assert "type: review-request" in first and "Return the result" in first
-        assert to_human(root) == []
+        # A wrong value is also told to ``human``; not turned on is a choice.
+        assert [reason in note for note in to_human(root)] == ([True] if session else [])
 
 
 class TestOn:
