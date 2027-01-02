@@ -1880,10 +1880,6 @@ def otaman_propose(
 
     slug = _slugify(title, max_len=40)
     msg_id = f"{now_ts}-scr-{slug}"
-    filename = _build_filename(
-        timestamp=now_ts, sender=agent, recipient="human", slug="spec-change-request"
-    )
-
     bus = _bus_dir(root)
     bus.mkdir(parents=True, exist_ok=True)
     _acks_dir(root).mkdir(parents=True, exist_ok=True)
@@ -1953,8 +1949,23 @@ status: pending
 
 {body}"""
 
-    filepath = bus / filename
-    filepath.write_text(content, encoding="utf-8")
+    # The name holds only the second and the sender: never write over an
+    # earlier request, take the next free number instead.
+    suffix = 1
+    while True:
+        extra = "" if suffix == 1 else f"-{suffix}"
+        filepath = bus / _build_filename(
+            timestamp=now_ts,
+            sender=agent,
+            recipient="human",
+            slug=f"spec-change-request{extra}",
+        )
+        try:
+            with open(filepath, "x", encoding="utf-8") as handle:
+                handle.write(content.replace(f"id: {msg_id}\n", f"id: {msg_id}{extra}\n", 1))
+            break
+        except FileExistsError:
+            suffix += 1
 
     # Record blocked task. The `Change:` field (auto-clear-blocked-entries
     # task 1.5) carries the slug derived from the title so the
