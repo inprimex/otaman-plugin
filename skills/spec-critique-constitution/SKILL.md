@@ -1,11 +1,11 @@
 ---
 name: spec-critique-constitution
-version: 1.0.0
+version: 1.1.0
 description: "Versioned rubric for the Stage-2 spec-proposal critic (spec-proposal-constitutional-gate, JTBD-57, design D3). NOT a user-facing skill — it is read by the spec-critique skill inside a fresh critic session and is never invoked directly. The critique SHALL cite this version."
 triggers: []
 ---
 
-# Spec-Critique Constitution v1.0.0
+# Spec-Critique Constitution v1.1.0
 
 This is the rubric the `spec-critique` skill applies. It is editable canon,
 not code — amend it exactly like any other skill (a PR to this file), and
@@ -37,12 +37,12 @@ approval eligibility). The overall verdict is:
 
 | # | Item | What "pass" means |
 |---|------|--------------------|
-| 1 | Cites an OpenSpec change id | The proposal names the `openspec/changes/<name>/` it belongs to (or, for a brand-new change, the id it proposes to create) — not a vague reference to "the spec" |
-| 2 | Why is linked to an outcome | The proposal's rationale traces to a real, resolvable outcome (JTBD id) — not an isolated technical preference with no business tie |
+| 1 | Cites an OpenSpec change id | The proposal names the `openspec/changes/<name>/` it belongs to (or, for a brand-new change, the id it proposes to create) — not a vague reference to "the spec". The proposer is not asked for one: naming none is a `comment`, not a `fail`. An id that is given and is wrong can `fail` |
+| 2 | Why is linked to an outcome | The proposal's rationale traces to a real, resolvable outcome (JTBD id) — not an isolated technical preference with no business tie. The proposer is not asked for an outcome: naming none is a `comment`, not a `fail`. An outcome that is given and does not fit the rationale can `fail`, and so can evidence that is about something other than the stated problem (thin or unmeasured evidence is a `comment`) |
 | 3 | `affected_repos` is explicit | Every repo the change touches is named; "and possibly others" or an empty list on a clearly cross-repo change is a `fail` |
-| 4 | References a declared outcome | The cited outcome id actually resolves (this overlaps Stage 1's `unresolved-outcome` check, but Stage 2 additionally judges whether the outcome is the *right* one, not just a resolvable one) |
+| 4 | References a declared outcome | The cited outcome id actually resolves (this overlaps Stage 1's `unresolved-outcome` check, but Stage 2 additionally judges whether the outcome is the *right* one, not just a resolvable one). No outcome cited is a `comment`, not a `fail`; a cited one that is wrong can `fail` |
 | 5 | No Done over-claims | Any claim that prior work is "done", "shipped", or "complete" is cross-checked against what has actually been delivered (`otaman complete` history / merged PRs) — an aspirational claim stated as fact is a `fail` |
-| 6 | Names the artifacts to be authored | The proposal says what `proposal.md` / `design.md` / `tasks.md` / `spec.md` deltas will exist when done, in enough detail that a reader could tell if the work stalled at "proposed" forever |
+| 6 | Names the artifacts to be authored | The proposal says what `proposal.md` / `design.md` / `tasks.md` / `spec.md` deltas will exist when done, in enough detail that a reader could tell if the work stalled at "proposed" forever. The proposer is not asked for this list: naming none is a `comment`, not a `fail`. A list that is given and is wrong can `fail` |
 
 ## Output shape the critic emits
 
@@ -50,7 +50,7 @@ The `spec-critique` skill packages the rubric evaluation as:
 
 ```yaml
 verdict: pass | fail | has-comments
-constitution_version: "1.0.0"
+constitution_version: "1.1.0"
 findings:
   - item: 1
     result: pass | fail | comment
