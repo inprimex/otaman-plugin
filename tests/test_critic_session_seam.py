@@ -26,7 +26,11 @@ REPO = Path(__file__).resolve().parent.parent
 RUNNER_SRC = REPO.parent / "otaman-runner" / "src"
 
 if os.name == "nt" or not (RUNNER_SRC / "otaman_runner" / "critic.py").is_file():
-    pytest.skip("needs a sibling otaman-runner with critic sessions", allow_module_level=True)
+    pytest.skip(
+        "needs a sibling otaman-runner with critic sessions; CI has none (the repo is "
+        "private), so this runs at the gate on a server with the checkout",
+        allow_module_level=True,
+    )
 sys.path.insert(0, str(RUNNER_SRC))
 
 from otaman_core.critic_session import read_critic_costs  # noqa: E402
