@@ -360,11 +360,11 @@ class TestRevisions:
         turn_on(root)
         stem = refile(root, "no-such-message", n=1)
         report = scd.dispatch_critique(root, stem)
-        assert report.status == "not-started" and spawned == []
-        assert all("no-such-message" in why for why in layer(report, "not-run").values())
-        [note] = to_human(root)
-        assert "no-such-message" in note
-        assert f"proposal: {stem}\n" in note and f"request: {stem}\n" in note
+        # The class it would inherit is unknown too, so nobody is asked at all.
+        assert report.status == "no-critic" and report.requests == () and spawned == []
+        assert any("no-such-message" in x.reason for x in report.not_run)
+        [note] = messages(root, "*critique-not-run*.md")
+        assert "no-such-message" in note and f"proposal: {stem}\n" in note
 
     def test_a_wrong_reference_is_named_with_sessions_off(self, root, spawned):
         (root / "verification-gates.yaml").write_text(GATES)
@@ -381,9 +381,9 @@ class TestRevisions:
         deep.mkdir(parents=True)
         (bus / "active" / f"{stem}.md").rename(deep / f"{stem}.md")
         report = scd.dispatch_critique(root, stem)
-        assert report.status == "not-started" and spawned == []
-        assert all("names no message" in why for why in layer(report, "not-run").values())
-        assert len(to_human(root)) == 1
+        assert report.status == "no-critic" and spawned == []
+        assert any("names no message" in x.reason for x in report.not_run)
+        assert len(messages(root, "*critique-not-run*.md")) == 1
 
 
 class TestMcpProposeRevises:

@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any
 from otaman_plugin import critic_session_client as sessions
 from otaman_plugin.critic_selection import (
     SPEC_CRITIQUE_HOOK,
+    CriticChoice,
     build_context,
     cofounder_stack,
     select_critic,
@@ -583,6 +584,23 @@ def _result_command(root: Path, request: str) -> str:
     )
 
 
+def _filed_sensitivity(root: Path, stem: str, front: Mapping[str, Any]) -> tuple[str | None, str]:
+    """``(the class the request carries, inherited included; why that cannot be told)``."""
+    try:
+        from otaman_core.sensitivity import proposal_sensitivity
+    except ImportError:
+        if "revises" in front:
+            return None, "the installed otaman-core cannot read the class a revision inherits"
+        value = front.get("sensitivity")
+        if "sensitivity" in front and not (isinstance(value, str) and value.strip()):
+            return None, f"{stem} carries an unreadable sensitivity: {value!r}"
+        return value, ""
+    try:
+        return proposal_sensitivity(root, stem), ""
+    except ValueError as exc:
+        return None, str(exc)
+
+
 def dispatch_critique(
     otaman_root: Path | str,
     proposal: str,
@@ -594,9 +612,12 @@ def dispatch_critique(
 
     *proposal* is the ``spec-change-request`` message stem (or path). Calling
     again is safe: it reports ``already-dispatched``. *next_pass* asks for the
-    second and last pass. *sensitivity* defaults to the message's
-    ``sensitivity:`` field. Raises :class:`CritiqueError` when the proposal or
-    the program cannot be read, or the bus refuses a message.
+    second and last pass. The sensitivity class is the one core reads from the
+    request, inherited from what it revises included; when that cannot be told,
+    no critic is asked and the layers say why. *sensitivity* may name a class for
+    a request that carries none, never replace one it carries. Raises
+    :class:`CritiqueError` when the proposal or the program cannot be read, the
+    class given contradicts the filed one, or the bus refuses a message.
     """
     root = Path(otaman_root).resolve()
     config, platform = _load_program(root)
@@ -607,7 +628,10 @@ def dispatch_critique(
         raise CritiqueError(f"{path.name} is not a spec-change-request")
     stem = path.stem
     proposer = str(front.get("from") or "")
-    sensitivity = sensitivity or front.get("sensitivity") or None
+    filed, class_unknown = _filed_sensitivity(root, stem, front)
+    if sensitivity and filed and sensitivity != filed:
+        raise CritiqueError(f"{path.name} is filed as {filed!r}, not {sensitivity!r}")
+    sensitivity = sensitivity or filed
     match = re.search(r"^## Subject:\s*(?:Spec change request:\s*)?(.+?)\s*$", body, re.MULTILINE)
     if not match:
         raise CritiqueError(f"{path.name} has no '## Subject:' line")
@@ -678,9 +702,15 @@ def dispatch_critique(
         )
 
     gates = _load_gates(root)
-    choice = select_critic(
-        platform, affected, proposer=proposer, config=gates, sensitivity=sensitivity
-    )
+    if class_unknown:
+        # Whoever is asked might not be cleared for it, so nobody is.
+        choice = CriticChoice(
+            reason=f"the sensitivity class of the proposal cannot be told: {class_unknown}"
+        )
+    else:
+        choice = select_critic(
+            platform, affected, proposer=proposer, config=gates, sensitivity=sensitivity
+        )
     # Every affected owner reviews; any other policy names one critic's worth.
     critics = choice.critics if choice.policy == "stakeholder-affected" else choice.critics[:1]
     why = ""

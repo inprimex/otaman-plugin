@@ -1791,6 +1791,7 @@ def otaman_propose(
     why_needed: str = "",
     affected_repos: str = "",
     revises: str = "",
+    sensitivity: str = "",
 ) -> dict[str, Any]:
     """Propose a spec change (creates spec-change-request on bus, blocks the agent).
 
@@ -1826,6 +1827,10 @@ def otaman_propose(
         revises: Message stem of your earlier proposal that this one replaces.
             Name it when refiling: the two then share the critique passes and
             sessions. Refused if it is not a proposal of yours.
+        sensitivity: Class of the content, one of those the program's
+            verification-gates.yaml declares; only agents cleared for it review
+            the proposal. Omit for unrestricted. A revision keeps the class of
+            the proposal it revises.
     """
     root = _find_project_root(cwd)
     if not root:
@@ -1846,6 +1851,28 @@ def otaman_propose(
             first_request_stem(root, revises, proposer=agent)
         except RevisionError as exc:
             return {"error": f"Refusing to propose — revises: {exc}. Nothing was filed."}
+
+    # Core decides what is written, here too before anything is.
+    try:
+        from otaman_core.sensitivity import sensitivity_to_file
+    except ImportError:
+        if sensitivity:
+            return {
+                "error": "The installed otaman-core cannot check `sensitivity`. Nothing was filed."
+            }
+        filed_class = None
+    else:
+        try:
+            filed_class = sensitivity_to_file(
+                root, sensitivity or None, sender=agent, revises=revises or None
+            )
+        except ValueError as exc:
+            return {"error": f"Refusing to propose — sensitivity: {exc}. Nothing was filed."}
+    class_line = ""
+    if filed_class is not None:
+        import yaml
+
+        class_line = yaml.safe_dump({"sensitivity": filed_class}, allow_unicode=True)
 
     now = datetime.now(timezone.utc)
     now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1922,7 +1949,7 @@ priority: high
 type: spec-change-request
 timestamp: {now_iso}
 status: pending
-{f"revises: {revises}{chr(10)}" if revises else ""}---
+{f"revises: {revises}{chr(10)}" if revises else ""}{class_line}---
 
 {body}"""
 
