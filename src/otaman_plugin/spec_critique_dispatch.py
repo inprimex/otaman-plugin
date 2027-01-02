@@ -884,6 +884,19 @@ def dispatch_critique(
         )
     if plan.failed:
         _tell_failed(bus, first, stem, title, [f"{who}: {reason}" for who, reason in plan.failed])
+    # A block core could read and found wrong. A file it cannot parse never got
+    # here, and an absent block or `auto-start: false` is a choice.
+    hook = gates.hooks.get(SPEC_CRITIQUE_HOOK) if gates is not None else None
+    if wrong := getattr(getattr(hook, "session", None), "problems", ()):
+        _tell_human_once(
+            bus,
+            first,
+            "critic-session-setting",
+            f"Critic session setting is wrong: {title}",
+            f"proposal: {first}\n\nrequest: {stem}\n"
+            + "".join(f"- {line}\n" for line in wrong)
+            + "\nNo critic session starts until it is corrected.",
+        )
     if plan.on and requests:
         if plan.blocked:
             for name in requests:
@@ -1039,6 +1052,7 @@ def run_sessions(otaman_root: Path | str, requests: list[str]) -> int:
     bus = _bus(root, config)
     failures: list[str] = []
     limited: list[str] = []
+    unrecorded: list[str] = []
     title = proposal = ""
     firsts: list[str] = []  # one dispatch, so they all agree
     filed: list[str] = []  # likewise
@@ -1075,6 +1089,7 @@ def run_sessions(otaman_root: Path | str, requests: list[str]) -> int:
             },
         )
         if reply.record_error:
+            unrecorded.append(f"{critic}: {reply.record_error}")
             print(f"{name}: cost record not completed: {reply.record_error}", flush=True)
         if reply.started is None:
             failed("unknown", f"{reply.reason}. A session may have run; see the cost record")
@@ -1122,6 +1137,19 @@ def run_sessions(otaman_root: Path | str, requests: list[str]) -> int:
             "critic-session-limit",
             f"Critic sessions left out by max-sessions: {title}",
             f"proposal: {firsts[0]}\n\nrequest: {filed[0]}\n" + "\n".join(limited),
+        )
+    if unrecorded:
+        from otaman_core.critic_session import COST_RECORD
+
+        _tell_human_once(
+            bus,
+            firsts[0],
+            "critic-session-record",
+            f"Critic session not recorded: {title}",
+            f"proposal: {firsts[0]}\n\nrequest: {filed[0]}\n"
+            f"The cost record {root / COST_RECORD} could not be written:\n"
+            + "".join(f"- {line}\n" for line in unrecorded)
+            + "\nThe line stays without an outcome and counts toward the limits.",
         )
     if failures:
         _tell_failed(
