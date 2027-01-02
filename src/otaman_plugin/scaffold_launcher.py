@@ -44,7 +44,8 @@ def parse_args(argv: list[str]) -> dict:
     opts = {
         "target": None,
         "name": None,
-        "maestro_root": None,
+        "otaman_root": None,
+        "maestro_root": None,  # legacy: pre-rebrand spelling of otaman_root
         "plugin_path": str(Path(__file__).resolve().parent.parent),
         "remote_host": None,
         "remote_root": None,
@@ -76,6 +77,9 @@ def parse_args(argv: list[str]) -> dict:
         print("Error: target folder required", file=sys.stderr)
         print(__doc__)
         sys.exit(2)
+    # One value under either spelling; otaman-cli reads these keys to know
+    # which flags to accept.
+    opts["otaman_root"] = opts["otaman_root"] or opts["maestro_root"]
     opts["target"] = positional[0]
     if not opts["name"]:
         opts["name"] = Path(opts["target"]).name
@@ -97,17 +101,17 @@ def render_launch_ps1(plugin_path: str, project_name: str) -> str:
 
 def render_launch_settings(opts: dict) -> str:
     name = opts["name"]
-    maestro_root = opts["maestro_root"]
+    otaman_root = opts["otaman_root"]
     remote_host = opts["remote_host"]
     remote_root = opts["remote_root"]
     remote_plugin = opts["remote_plugin"] or "/home/USER/otaman-plugin"
     ssh_key = opts["ssh_key"]
     mesh_host = opts["mesh_host"]
 
-    # local_root: either provided maestro_root, or a sensible placeholder
+    # local_root: the provided otaman folder, or a sensible placeholder
     local_root = (
-        maestro_root.replace("\\", "/")
-        if maestro_root
+        otaman_root.replace("\\", "/")
+        if otaman_root
         else f"C:/work/{name}/{name}-maestro"  # legacy: pre-rebrand reference
     )
     rroot = remote_root or f"/home/USER/{name}/{name}-maestro"  # legacy: pre-rebrand reference
@@ -173,8 +177,8 @@ def main(argv: list[str]) -> int:
     settings.write_text(render_launch_settings(opts), encoding="utf-8")
 
     # Copy platform.yaml from the maestro folder if provided  # legacy: pre-rebrand reference
-    if opts["maestro_root"]:
-        src = Path(opts["maestro_root"]) / "platform.yaml"
+    if opts["otaman_root"]:
+        src = Path(opts["otaman_root"]) / "platform.yaml"
         if src.exists():
             shutil.copy2(src, platform_yaml)
             print(f"  [OK] Copied platform.yaml from {src}")
