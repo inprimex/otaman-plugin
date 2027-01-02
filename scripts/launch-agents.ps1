@@ -177,6 +177,57 @@ function Get-NativeSshInvocation {
     return @{ Exe = 'ssh.exe'; KeyArgs = $keyArgs; Target = $target }
 }
 
+# One line when this machine and the server run different releases
+# (one-command-upgrade 3.9). otaman-cli compares and words it, as the launchers
+# it generates do. Nothing is installed, and nothing here stops a launch: one
+# attempt that never prompts, given up after $TimeoutMs. A server release that
+# could not be read is handed on as empty, which is never reported as equal.
+function Write-ReleaseDifference {
+    param(
+        [Parameter(Mandatory)][hashtable]$Settings,
+        [int]$TimeoutMs = 3000
+    )
+    $otamanCli = Get-Command otaman -ErrorAction SilentlyContinue
+    if (-not $otamanCli -or -not $Settings['ssh_default_host']) { return }
+    try {
+        # A launcher is a copy, and otaman may be older than it. One without
+        # `launcher resolve` takes the words for the name of a new launcher and
+        # writes that folder, so first ask what it knows: `otaman launcher`
+        # alone prints its usage and does nothing else, in every release.
+        $ErrorActionPreference = 'Continue'  # the usage is on stderr in part
+        $usage = & $otamanCli.Source launcher 2>&1 | Out-String
+        if ($usage -notmatch 'launcher resolve') { return }
+
+        $inv = Get-NativeSshInvocation -Settings $Settings
+        $sshArgs = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3') + $inv.KeyArgs +
+            @($inv.Target, 'cat ~/.otaman/release.yaml')
+        $start = New-Object System.Diagnostics.ProcessStartInfo
+        $start.FileName = $inv.Exe
+        # One string: Windows PowerShell 5.1 has no ArgumentList.
+        $start.Arguments = ($sshArgs | ForEach-Object { '"' + $_ + '"' }) -join ' '
+        $start.UseShellExecute = $false
+        $start.RedirectStandardInput = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $ssh = [System.Diagnostics.Process]::Start($start)
+        $ssh.StandardInput.Close()
+        $read = $ssh.StandardOutput.ReadToEndAsync()
+        $null = $ssh.StandardError.ReadToEndAsync()
+        $record = ''
+        if ($ssh.WaitForExit($TimeoutMs)) {
+            # A child that keeps the pipe open must not hold the launch either.
+            if ($ssh.ExitCode -eq 0 -and $read.Wait(500)) { $record = $read.Result }
+        } else {
+            $ssh.Kill()
+        }
+        # An otaman-cli that cannot compare yet says nothing on stdout.
+        $line = $record | & $otamanCli.Source launcher resolve --compare-release 2>$null
+        if ($LASTEXITCODE -eq 0 -and $line) { Write-Host $line -ForegroundColor Yellow }
+    } catch {
+        Write-Host "otaman releases: could not compare this machine with the server."
+    }
+}
+
 # ssh-cat: reads a remote file over the connection's own already-resolved
 # SSH invocation (Get-NativeSshInvocation) -- never a fresh, independently
 # constructed `ssh -i <key> <host> cat <path>` built from raw connection
@@ -2216,6 +2267,10 @@ if (-not $DryRun) {
     } catch {
         # Silent on any failure — registration is a side-channel, not load-bearing.
     }
+}
+
+if (-not $DryRun -and $connType -in @('ssh','mesh')) {
+    Write-ReleaseDifference -Settings $activeConn
 }
 
 # Whether the human's console opens (human-seat-by-default D3). Never with a
