@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PostToolUse, PostToolUseFailure, UserPromptSubmit: the session goes on, so a
-# wait that hooks/waiting-set.sh recorded is over. (session-watchdog 3.3)
+# wait that hooks/waiting-set.sh recorded is over. (session-watchdog 3.3, 3.5)
 #
 # PostToolUse fires after every tool. Unless THIS session is waiting, only
 # builtins run: no subshell and no external command. The one exception is an
@@ -34,7 +34,10 @@ IFS= read -r FILE < "$MARK"
 read_wait "$FILE"
 # Anything else was set by the agent or another writer since, and stays.
 if [[ "$WAIT_STATE" == "waiting" && "$WAIT_BY" == "human" ]]; then
-    write_wait "$FILE" working null || exit 0
+    # A wait that began with no task leaves nothing to be working on.
+    NEXT=working
+    [[ -n "${WAIT_TASK//[[:space:]]/}" ]] || NEXT=idle
+    write_wait "$FILE" "$NEXT" null || exit 0
 fi
 rm -f "$MARK" 2>/dev/null
 exit 0

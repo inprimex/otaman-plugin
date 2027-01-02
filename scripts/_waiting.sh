@@ -7,21 +7,28 @@
 # record is edited here line by line — set-status cannot write the pair. Only
 # the lines below are replaced; everything else is kept byte for byte.
 
-# read_wait <status-file>  sets WAIT_STATE and WAIT_BY (empty when absent).
+# read_wait <status-file>  sets WAIT_STATE and WAIT_BY (empty when absent), and
+# WAIT_TASK (empty when the record has no task).
 read_wait() {
     local line
     WAIT_STATE=""
     WAIT_BY=""
+    WAIT_TASK=""
     [[ -f "$1" ]] || return 0
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line%$'\r'}"
         case "$line" in
             state:*) WAIT_STATE="${line#state:}" ;;
             blocked_by:*) WAIT_BY="${line#blocked_by:}" ;;
+            task:*) WAIT_TASK="${line#task:}" ;;
         esac
     done < "$1"
     WAIT_STATE="${WAIT_STATE//[[:space:]\'\"]/}"
     WAIT_BY="${WAIT_BY//[[:space:]\'\"]/}"
+    # YAML's ways of writing no value. A quoted 'null' is a task of that name.
+    case "${WAIT_TASK//[[:space:]]/}" in
+        null | Null | NULL | '~' | "''" | '""') WAIT_TASK="" ;;
+    esac
 }
 
 # utc_now  prints e.g. 2027-01-01T10:00:00Z. bash 3.2 has no printf %()T.
