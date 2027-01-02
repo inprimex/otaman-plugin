@@ -212,6 +212,8 @@ def run_gate(
         # git exports GIT_DIR and friends to hooks; otaman must not inherit them.
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "MAESTRO_"))}
         env["OTAMAN_ROOT"] = str(tmp / "meta")
+        # The copy is not the program: a waiver is recorded in the real one.
+        env["OTAMAN_GATE_AUDIT_ROOT"] = str(root.resolve())
         command = [otaman, "spec", "gate", name, "--at", gate, "--json"]
         if not has_delta:
             command.append("--no-delta")
