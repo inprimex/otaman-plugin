@@ -1332,7 +1332,7 @@ new outcome the program should pursue — send it as an **outcome-proposal**,
 not as `info`:
 
 ```
-otaman send --type outcome-proposal --to human --subject "<short hook>"
+otaman send human --type outcome-proposal --subject "<short hook>" --body "<the proposal>"
 ```
 
 Strategic agents (cofounder-agent, cpo-agent, and any others named in the

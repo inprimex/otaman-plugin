@@ -1,6 +1,6 @@
 # {program-name}-business — CLAUDE.md
 
-> **Template**: scaffolded by `otaman init companion-repos --repo business`
+> **Template**: scaffolded by `otaman init companion-repos --repos business`
 > Placeholders in `{...}` are filled at scaffold time from `platform.yaml`.
 > Remove this header block after scaffold.
 

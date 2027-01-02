@@ -1218,7 +1218,7 @@ def otaman_send(
                 f"otaman_send cannot send type '{msg_type}': it is privileged "
                 "(asserts a human decision) and MCP calls have no interactive "
                 "human confirmation. Use the CLI's `otaman approve` / "
-                "`otaman send --type emergency-halt` (human-confirmed) instead."
+                "`otaman emergency-halt` (human-confirmed) instead."
             )
         }
 
