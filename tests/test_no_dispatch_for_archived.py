@@ -7,7 +7,9 @@ the installed hooks, with the moves ``openspec archive`` makes.
 
 from __future__ import annotations
 
+import os
 import sys
+from pathlib import Path
 
 import pytest
 import test_map_tasks_hook_waiver as hook
@@ -15,6 +17,27 @@ import test_map_tasks_hook_waiver as hook
 from otaman_plugin import map_tasks
 
 posix_hook = pytest.mark.skipif(sys.platform == "win32", reason="runs the POSIX commit hook")
+
+
+@pytest.fixture(autouse=True)
+def _own_otaman(tmp_path, monkeypatch):
+    """The lifecycle hook runs ``otaman spec gate`` on the archive commit. CI has
+    no ``otaman`` on PATH, and a server's installed one is not what we test."""
+    if sys.platform == "win32":
+        return  # the commit-hook tests do not run there
+    import otaman_core
+
+    sources = [hook.REPO / "src"]
+    sources += [Path(m.__file__).parents[1] for m in (hook.otaman_cli, otaman_core)]
+    shim = tmp_path / "otaman"
+    shim.write_text(
+        f'#!/bin/sh\nPYTHONPATH="{os.pathsep.join(map(str, sources))}" '
+        f'exec "{sys.executable}" -c '
+        "'import sys; from otaman_cli.main import main; sys.exit(main())' \"$@\"\n",
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    monkeypatch.setenv("OTAMAN_BIN", str(shim))
 
 
 def assignments(program) -> list[str]:
