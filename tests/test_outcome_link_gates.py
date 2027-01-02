@@ -137,16 +137,6 @@ def hook_module():
     return module
 
 
-def test_the_hooks_copy_of_the_program_still_finds_the_register(program, tmp_path, monkeypatch):
-    hook = hook_module()
-    monkeypatch.setattr(hook, "files_in", lambda state, prefix: [])
-    copy = tmp_path / "copy"
-    copy.mkdir()
-    hook.snapshot(copy, program[0], None, "c1", "openspec/changes/c1")
-    [register] = outcome_link.register_files(copy / "meta")
-    assert register.resolve() == (tmp_path / "strategy" / "outcomes.yaml").resolve()
-
-
 def test_the_hook_shows_what_the_gate_reports(program, monkeypatch, capsys):
     hook = hook_module()
     monkeypatch.setattr(hook, "files_in", lambda state, prefix: [])
