@@ -12,3 +12,6 @@ PYTHONPATH=<otaman-runner>/src:<otaman-core>/src python quality-set/run.py --max
 It calls a model on this account's login. Then read the replies and write the
 `judgement` into the run's file. `tests/test_quality_runs.py` fails until both are done,
 and calls no model.
+
+A further run of the same rubric version takes `--label <name>` and is recorded beside the
+earlier one.

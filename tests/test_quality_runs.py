@@ -47,6 +47,16 @@ def test_the_current_rubric_and_default_model_have_a_whole_judged_run(kind):
     assert set(judged) >= {"found", "false_alarms_planted", "false_alarms_clean", "cost_usd"}
 
 
+@pytest.mark.parametrize("path", sorted(SET.glob("runs/*.json")), ids=lambda p: p.stem)
+def test_every_recorded_run_is_whole_and_judged(path):
+    record = json.loads(path.read_text(encoding="utf-8"))
+    texts = run.KINDS[record["kind"]][3]
+    assert sum(s["outcome"] == "completed" for s in record["sessions"]) == (
+        len(texts) * 2 * run.REPEATS
+    )
+    assert record["judgement"]["judged_by"]
+
+
 def test_the_proposal_default_model_is_core_s():
     gates = pytest.importorskip("otaman_core.verification_gates")
     default = getattr(gates, "DEFAULT_CRITIC_MODEL", None)
