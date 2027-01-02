@@ -42,9 +42,10 @@ Do not critique that proposal yourself.
    go looking for the proposer's other messages, branches, or session
    history — that would reintroduce the context you're structurally meant
    to lack.
-3. Score each of the 6 rubric items `pass` / `fail` / `comment`, writing a
+3. Score each of the 7 rubric items `pass` / `fail` / `comment`, writing a
    one-sentence note that cites text from the proposal itself, not your
-   own inference about what the proposer "probably meant."
+   own inference about what the proposer "probably meant." Item 7 takes one
+   row per contradiction or hole.
 4. Derive the overall verdict per the constitution's rule: `fail` if any
    item is `fail`; `has-comments` if all pass/comment with ≥1 comment;
    otherwise `pass`.
@@ -56,7 +57,8 @@ approve or reject anything. Write your findings to `findings.json`:
 
 ```json
 {"constitution_version": "<the version: you read>",
- "findings": [{"item": 1, "result": "pass", "note": "..."}]}
+ "findings": [{"item": 1, "result": "pass", "note": "..."}],
+ "remarks": ["anything else you want on record"]}
 ```
 
 then run the command under **Return the result** in the request. It writes
