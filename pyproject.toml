@@ -71,6 +71,7 @@ packages = ["src/otaman_plugin"]
 "scripts/map-tasks.py"       = "src/otaman_plugin/scripts/map-tasks.py"
 "scripts/observers_resolve.py" = "src/otaman_plugin/scripts/observers_resolve.py"
 "servers/run-server.sh"      = "src/otaman_plugin/servers/run-server.sh"
+"skills/spec-critique-constitution/SKILL.md" = "src/otaman_plugin/skills/spec-critique-constitution/SKILL.md"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

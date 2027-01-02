@@ -16,6 +16,10 @@ produced it — that isolation is the entire point (D2, anti-sycophancy is
 structural, not a prompting trick). Do not ask the proposer's session for
 context; there is none to ask for, by design.
 
+Where the program turns critic sessions on, the platform starts a fresh session
+for you and you are not asked: the request you then see is an `info` that says so.
+Do not critique that proposal yourself.
+
 ## Before you start — verify your own eligibility
 
 1. Confirm the dispatch message names **you** (your agent identity) as the
