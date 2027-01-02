@@ -849,15 +849,16 @@ def dispatch_critique(
             first,
             "critic-session-limit",
             f"Critic sessions left out by max-sessions: {title}",
-            f"proposal: {first}\n\nNot run: {', '.join(plan.left_out)}. {plan.limit_reason}.",
+            f"proposal: {first}\n\nrequest: {stem}\n"
+            f"Not run: {', '.join(plan.left_out)}. {plan.limit_reason}.",
         )
     if plan.failed:
-        _tell_failed(bus, first, title, [f"{who}: {reason}" for who, reason in plan.failed])
+        _tell_failed(bus, first, stem, title, [f"{who}: {reason}" for who, reason in plan.failed])
     if plan.on and requests:
         if plan.blocked:
             for name in requests:
                 _mark(bus / f"{name}.md", "not-started", plan.blocked)
-            _tell_failed(bus, first, title, [f"{c}: {plan.blocked}" for c in critics])
+            _tell_failed(bus, first, stem, title, [f"{c}: {plan.blocked}" for c in critics])
         else:
             _start_sessions(root, requests)
     return report
@@ -990,8 +991,10 @@ def _tell_human_once(bus: Path, proposal: str, kind: str, subject: str, body: st
     )
 
 
-def _tell_failed(bus: Path, proposal: str, title: str, failures: list[str]) -> None:
-    body = f"proposal: {proposal}\n\n" + "\n".join(f"- {line}" for line in failures)
+def _tell_failed(bus: Path, proposal: str, request: str, title: str, failures: list[str]) -> None:
+    """*proposal* is the first stem; *request* is the one that was filed."""
+    body = f"proposal: {proposal}\n\nrequest: {request}\n"
+    body += "\n".join(f"- {line}" for line in failures)
     body += "\n\nThe proposal stays in your queue. Nothing is retried by itself."
     _tell_human_once(bus, proposal, "critic-session-failed", f"Critic not run: {title}", body)
 
@@ -1008,6 +1011,7 @@ def run_sessions(otaman_root: Path | str, requests: list[str]) -> int:
     limited: list[str] = []
     title = proposal = ""
     firsts: list[str] = []  # one dispatch, so they all agree
+    filed: list[str] = []  # likewise
 
     def one(name: str) -> None:
         nonlocal title, proposal
@@ -1016,6 +1020,7 @@ def run_sessions(otaman_root: Path | str, requests: list[str]) -> int:
         record = _gate_record(text)
         critic, proposal = record["critic"], record["proposal"]
         firsts.append(record.get("first") or proposal)
+        filed.append(proposal)
         title = re.search(r"spec-critique-request: (.+) \(pass \d+/\d+\)", text).group(1)
 
         def failed(state: str, reason: str) -> None:
@@ -1086,10 +1091,16 @@ def run_sessions(otaman_root: Path | str, requests: list[str]) -> int:
             firsts[0],
             "critic-session-limit",
             f"Critic sessions left out by max-sessions: {title}",
-            f"proposal: {firsts[0]}\n\n" + "\n".join(limited),
+            f"proposal: {firsts[0]}\n\nrequest: {filed[0]}\n" + "\n".join(limited),
         )
     if failures:
-        _tell_failed(bus, firsts[0] if firsts else proposal, title, failures)
+        _tell_failed(
+            bus,
+            firsts[0] if firsts else proposal,
+            filed[0] if filed else proposal,
+            title,
+            failures,
+        )
     return 3 if failures or limited else 0
 
 

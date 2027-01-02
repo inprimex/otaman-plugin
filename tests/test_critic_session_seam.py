@@ -197,5 +197,5 @@ def test_a_reservation_refused_for_the_stem_is_reported_with_core_s_reason(
     [request] = messages(root, "*critique-request*.md")
     assert "not-run: bad-reference: 'gone' names no message" in request
     [note] = to_human(root)
-    assert "names no message" in note
+    assert "names no message" in note and f"request: {stem}\n" in note
     assert read_critic_costs(root) == []

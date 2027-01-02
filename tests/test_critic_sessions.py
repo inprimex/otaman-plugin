@@ -172,7 +172,8 @@ class TestOn:
         report = scd.dispatch_critique(root, stem)
         assert report.status == "not-started" and spawned == []
         assert "no runner" in layer(report, "not-run")["repo-a-agent"]
-        assert len(to_human(root)) == 1
+        [note] = to_human(root)
+        assert f"request: {stem}\n" in note
         again = scd.dispatch_critique(root, stem)
         assert again.status == "already-dispatched"
         assert "no runner" in layer(again, "not-run")["repo-b-agent"]
@@ -347,11 +348,12 @@ class TestRevisions:
         turn_on(root, "auto-start: true, max-sessions: 2")
         first = propose(root)
         reserve(root, first, scd.dispatch_critique(root, first))
-        report = scd.dispatch_critique(root, refile(root, first, n=1))
+        second = refile(root, first, n=1)
+        report = scd.dispatch_critique(root, second)
         assert report.status == "not-started" and len(spawned) == 1
         assert all("limit of 2" in why for why in layer(report, "not-run").values())
         [note] = to_human(root)
-        assert f"proposal: {first}\n" in note
+        assert f"proposal: {first}\n" in note and f"request: {second}\n" in note
 
     def test_a_wrong_reference_starts_nothing_and_names_the_value(self, root, spawned):
         endpoint()
@@ -362,6 +364,7 @@ class TestRevisions:
         assert all("no-such-message" in why for why in layer(report, "not-run").values())
         [note] = to_human(root)
         assert "no-such-message" in note
+        assert f"proposal: {stem}\n" in note and f"request: {stem}\n" in note
 
     def test_a_wrong_reference_is_named_with_sessions_off(self, root, spawned):
         (root / "verification-gates.yaml").write_text(GATES)
