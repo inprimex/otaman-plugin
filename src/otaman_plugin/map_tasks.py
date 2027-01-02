@@ -1134,6 +1134,26 @@ def main() -> int:
         print(f"ERROR: Tasks file not found: {tasks_path}", file=sys.stderr)
         return 2
 
+    # An archived change is finished work. The commit that archives it adds this
+    # file at a new path, which is not a new change. Decided before the gate, so
+    # no waiver is recorded for a dispatch that never happens, and in every mode.
+    archive = tasks_path.parent.parent
+    if archive.name == "archive" and archive.parent.name == "changes":
+        print(f"0 dispatched: change {feature_name!r} is archived", file=sys.stderr)
+        print(
+            json.dumps(
+                {
+                    "feature": feature_name,
+                    "outcome": "archived",
+                    "total_tasks": 0,
+                    "dispatched": 0,
+                    "bus_messages_created": [],
+                },
+                indent=2,
+            )
+        )
+        return 0
+
     # Find project root
     project_root = find_project_root(tasks_path)
     if not project_root:
