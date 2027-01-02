@@ -270,7 +270,8 @@ class TestLaggardBundleFallback:
         _write(workspace, APPROVAL)
         err = otaman_check.fn(cwd=str(workspace["repo"]))["error"]
         assert "otaman-core" in err
-        assert "otaman upgrade" in err
+        assert "`otaman upgrade` shows how" in err
+        assert "`otaman launcher refresh`" in err
 
     def test_no_second_parser_survives_in_the_module(self):
         """With refusal there is no laggard path, so the pre-fix regex is dead

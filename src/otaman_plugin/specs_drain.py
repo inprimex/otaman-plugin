@@ -118,7 +118,8 @@ def drain(agent: str | None, config: dict[str, Any], cwd: Path) -> DrainResult:
         return DrainResult(
             SWEEP_UNAVAILABLE,
             "the installed otaman has no `spec sweep` (cli 1.2 not in this bundle) — "
-            "filed ticks are NOT being applied; run `otaman upgrade`",
+            "filed ticks are NOT being applied. Update the bundle: `otaman upgrade` shows "
+            "how; on a source checkout run `otaman launcher refresh`",
         )
 
     env = {**os.environ, "OTAMAN_AGENT": owner}

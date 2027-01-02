@@ -333,10 +333,10 @@ EXPORTS="$(printf '%s\n' "$RESOLVE_OUT" | grep -v '^# repos:')"
 # Eval in current shell so CLAUDE_CONFIG_DIR + secrets propagate.
 eval "$EXPORTS"
 
-# Auto-register this otaman folder so `otaman upgrade` knows about it.
+# Auto-register this otaman folder so `otaman launcher refresh` knows about it.
 # Best-effort and silent — never block the launch on registration failure.
 # Only when launch-settings.yaml exists (otherwise there's nothing for
-# upgrade to walk later).
+# the refresh to walk later).
 #
 # Calls the `otaman` CLI on PATH; the polyrepo split moved the launcher-
 # register subcommand out of the plugin tree, so the legacy `cli/maestro.py`  # legacy: cli/maestro.py path

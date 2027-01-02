@@ -2200,7 +2200,7 @@ if ($Close -or $Restart) {
     }
 }
 
-# Auto-register this launcher folder so `otaman upgrade` knows about it.
+# Auto-register this launcher folder so `otaman launcher refresh` knows about it.
 # Best-effort and silent — never block a launch on registration failure.
 # Skipped in dry-run because dry-run shouldn't mutate user state.
 if (-not $DryRun) {

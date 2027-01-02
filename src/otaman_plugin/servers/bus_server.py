@@ -747,13 +747,13 @@ _TOMBSTONE_REASONS: dict[str, str] = {
 
 
 #: Shown when the bundled otaman-core predates the shared blocked-entry
-#: parser. Deliberately mirrors cli's `blocked_gate.REMEDY` so both
-#: transports refuse with the same instruction rather than two different
-#: descriptions of one bundle problem.
+#: parser. Follows cli's `blocked_gate.REMEDY`, and also tells a source
+#: checkout what to run: `otaman upgrade` installs nothing.
 _BLOCKED_PARSER_REMEDY = (
     "This otaman-plugin needs a newer otaman-core (it hosts the "
     "blocked-entry parser as of shared-logic-single-home). Update the "
-    "bundle — `otaman upgrade` — then retry."
+    "bundle — `otaman upgrade` shows how; on a source checkout run "
+    "`otaman launcher refresh` — then retry."
 )
 
 
