@@ -72,7 +72,12 @@ def bridge(tmp_path):
     daemon.stop()
 
 
-def test_one_message_per_prompt_with_no_content(world, bridge):
+@pytest.mark.parametrize(
+    ("task", "ends"), [(None, "idle"), ("3.1 the review", "working")], ids=["no-task", "task"]
+)
+def test_one_message_per_prompt_with_no_content(world, bridge, task, ends):
+    if task:
+        world.write_record(task=task)
     world.prompt()
     world.prompt()
     (info,) = bridge.sent_infos
@@ -81,7 +86,7 @@ def test_one_message_per_prompt_with_no_content(world, bridge):
     assert SECRET not in json.dumps(info.to_dict())
     assert world.record()["state"] == "waiting"
     world.goes_on()
-    assert world.record()["state"] == "working"
+    assert (world.record()["state"], world.record()["task"]) == (ends, task)
 
 
 def test_the_usage_limit_is_sent_once(world, bridge):
