@@ -15,6 +15,7 @@ is a ``not-run`` message with its reason.
 from __future__ import annotations
 
 import argparse
+import inspect
 import re
 import sys
 from collections.abc import Mapping
@@ -32,6 +33,8 @@ _HUMAN = "human"
 _ANNOTATION = re.compile(r"(?<![\w@])@([A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9])")
 #: Start refusals that say nothing new: the same text is not critiqued twice.
 _SILENT = ("off", "same-text", "already-started")
+#: The refusal an explicit restart must not swallow: the caller asked for a session.
+_SAME_TEXT = "same-text"
 #: Runner and start refusals that are a fault somebody should hear of, once.
 _FAULTS = frozenset(
     {
@@ -270,7 +273,9 @@ def start_requirement_critique(
     """A spec change of *change* was notified: start its critique if one is due.
 
     Never raises and never waits for the session. A text whose session did not
-    run is not tried again by a later notification; *again* asks for that.
+    run is not tried again by a later notification. *again* is for an explicit
+    command only: it starts a failed critique of an unchanged text once more,
+    unless one is still running or a result of that text is on the bus.
     """
     root = Path(otaman_root).resolve()
     try:
@@ -333,10 +338,20 @@ def _start(root: Path, change: str, again: bool) -> Started:
     if critic is None:
         return _not_run(program, change, owner, "not-eligible", why)
 
+    # A core without the argument must not be passed it: it would raise.
+    restart = again and "again" in inspect.signature(critic_session.may_start_session).parameters
     decision = critic_session.may_start_session(
-        root, change, critic=critic, kind=KIND_REQUIREMENT, change_dir=change_dir
+        root,
+        change,
+        critic=critic,
+        kind=KIND_REQUIREMENT,
+        change_dir=change_dir,
+        **({"again": True} if restart else {}),
     )
     if not decision.allowed:
+        if again and not restart and decision.code == _SAME_TEXT:
+            why = "core-too-old: the installed otaman-core cannot start the same text again"
+            return Started("not-run", change, why)
         if decision.code in _SILENT:
             return Started("nothing", change, decision.reason)
         return _not_run(program, change, owner, decision.code, decision.reason)
@@ -348,7 +363,8 @@ def _start(root: Path, change: str, again: bool) -> Started:
         return _not_run(program, change, owner, "no-constitution", reason)
 
     sessions.spawn_detached(
-        ["session", str(root), change, critic], module="otaman_plugin.requirement_critique_dispatch"
+        ["session", str(root), change, critic, *(["--again"] if restart else [])],
+        module="otaman_plugin.requirement_critique_dispatch",
     )
     return Started("started", change, "a fresh session; the result comes by bus", critic)
 
@@ -356,7 +372,7 @@ def _start(root: Path, change: str, again: bool) -> Started:
 # -- the session -----------------------------------------------------------
 
 
-def run_session(otaman_root: Path | str, change: str, critic: str) -> int:
+def run_session(otaman_root: Path | str, change: str, critic: str, *, again: bool = False) -> int:
     """Ask the runner for the session and record what comes back. Lasts as long."""
     root = Path(otaman_root).resolve()
     program = _program(root)
@@ -370,7 +386,7 @@ def run_session(otaman_root: Path | str, change: str, critic: str) -> int:
     owner = _owner(read_openspec(change_dir / ".openspec.yaml"))
     try:
         digest = documents_digest(requirement_documents(change_dir))
-        done = _run(program, change, change_dir, critic, owner, digest)
+        done = _run(program, change, change_dir, critic, owner, digest, again)
     except Exception as exc:  # noqa: BLE001 - nobody else would hear of it
         done = _not_run(program, change, owner, "error", f"{type(exc).__name__}: {exc}")
     print(done.render(), flush=True)
@@ -378,7 +394,13 @@ def run_session(otaman_root: Path | str, change: str, critic: str) -> int:
 
 
 def _run(
-    program: _Program, change: str, change_dir: Path, critic: str, owner: str, digest: str
+    program: _Program,
+    change: str,
+    change_dir: Path,
+    critic: str,
+    owner: str,
+    digest: str,
+    again: bool,
 ) -> Started:
     endpoint, rubric = sessions.runner_endpoint(), constitution()
     if endpoint is None or rubric is None:
@@ -393,6 +415,7 @@ def _run(
             "change_dir": str(change_dir),
             "critic": critic,
             "constitution": rubric[0],
+            **({"again": True} if again else {}),
         },
     )
     if reply.record_error:
@@ -411,7 +434,9 @@ def _run(
         reason = f"{reply.reason}. A session may have run; see the cost record"
         return _not_run(program, change, owner, "no-reply", reason, text=digest)
     if not reply.started:
-        if reply.code in _SILENT:
+        # Core had just allowed the restart, so same-text here means the runner
+        # did not pass it on; that is written down, not swallowed.
+        if reply.code in _SILENT and not (again and reply.code == _SAME_TEXT):
             return Started("nothing", change, reply.reason)
         reason = f"{reply.code}: {reply.reason}"
         return _not_run(program, change, owner, reply.code, reason, text=digest)
@@ -530,15 +555,18 @@ def main(argv: list[str] | None = None) -> int:
     start = commands.add_parser("start", help="a spec change was notified")
     start.add_argument("root")
     start.add_argument("change")
-    start.add_argument("--again", action="store_true", help="retry a text that did not run")
+    start.add_argument(
+        "--again", action="store_true", help="start a failed critique of an unchanged text again"
+    )
     start.add_argument("--quiet", action="store_true", help="say nothing when none is due")
     run = commands.add_parser("session", help="(started by start) ask the runner")
     run.add_argument("root")
     run.add_argument("change")
     run.add_argument("critic")
+    run.add_argument("--again", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "session":
-        return run_session(args.root, args.change, args.critic)
+        return run_session(args.root, args.change, args.critic, again=args.again)
     done = start_requirement_critique(args.root, args.change, again=args.again)
     if not (args.quiet and done.status == "nothing"):
         print(done.render())

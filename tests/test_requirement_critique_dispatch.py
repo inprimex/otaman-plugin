@@ -9,6 +9,8 @@ compared with core's constants. The runner's own code is in
 
 from __future__ import annotations
 
+import functools
+import inspect
 import json
 import os
 import shutil
@@ -477,3 +479,102 @@ def test_the_mcp_notification_starts_it_also_when_dispatch_is_refused(root, spaw
         summary = bus_server.otaman_notify_change.fn(str(root), CHANGE)
     assert "started (api-agent)" in summary["requirement_critique"], summary
     assert spawned == [["session", str(root), CHANGE, "api-agent"]]
+
+
+# -- the explicit restart ----------------------------------------------------
+
+#: core from 209 on takes ``again``; the released one before it does not.
+CORE_RESTARTS = "again" in inspect.signature(critic_session.may_start_session).parameters
+
+
+def core_that(monkeypatch, *, restarts):
+    """``may_start_session`` with or without ``again``, whatever core is here."""
+    real, asked = critic_session.may_start_session, []
+
+    def without(root, proposal, *, critic, pass_index=None, kind="proposal", change_dir=None):
+        return real(
+            root, proposal, critic=critic, pass_index=pass_index, kind=kind, change_dir=change_dir
+        )
+
+    def with_again(root, proposal, *, again=False, **kwargs):
+        asked.append(again)
+        return without(root, proposal, **kwargs)
+
+    monkeypatch.setattr(critic_session, "may_start_session", with_again if restarts else without)
+    return asked
+
+
+class TestExplicitRestart:
+    def test_again_reaches_core_and_the_runner(self, root, spawned, runner, monkeypatch):
+        asked = core_that(monkeypatch, restarts=True)
+        fake = runner(refuse=("usage-limit", "limit reached"))
+        turn_on(root)
+        notify(root, spawned)
+        assert "again" not in fake.seen[0] and "--again" not in spawned[0]
+        fake.refuse = None
+        notify(root, spawned, again=True)
+        assert fake.seen[1]["again"] is True
+        # the runner's fake asks core too: only the dispatch's own calls count
+        assert True in asked
+
+    def test_a_notification_never_restarts(self, root, spawned, runner, monkeypatch):
+        asked = core_that(monkeypatch, restarts=True)
+        fake = runner()
+        turn_on(root)
+        notify(root, spawned)
+        assert True not in asked and "again" not in fake.seen[0]
+
+    def test_a_core_without_it_is_not_passed_it(self, root, spawned, runner, monkeypatch):
+        core_that(monkeypatch, restarts=False)
+        fake = runner(refuse=("usage-limit", "limit reached"))
+        turn_on(root)
+        notify(root, spawned)  # no session was used, so this core still lets it start
+        fake.refuse = None
+        assert notify(root, spawned, again=True).status == "started"
+        assert "again" not in fake.seen[1] and state(root).status == state_of.RESULT
+
+    def test_a_core_without_it_says_why_the_same_text_stays(
+        self, root, spawned, runner, monkeypatch
+    ):
+        core_that(monkeypatch, restarts=False)
+        runner(outcome="timeout")
+        turn_on(root)
+        notify(root, spawned)
+        before = messages(root)
+        done = notify(root, spawned, again=True)
+        assert done.status == "not-run" and "core-too-old" in done.reason
+        assert len(spawned) == 1 and messages(root) == before
+
+    def test_a_runner_that_drops_the_field_is_written_down(
+        self, root, spawned, runner, monkeypatch
+    ):
+        core_that(monkeypatch, restarts=True)
+        fake = runner()
+        turn_on(root)
+        fake.refuse = ("same-text", "already had a session for this text")
+        notify(root, spawned, again=True)
+        assert "same-text" in state(root).reason
+
+    @pytest.mark.skipif(not CORE_RESTARTS, reason="needs otaman-core with the restart (209)")
+    def test_a_failed_session_starts_again_on_a_core_that_can(self, root, spawned, runner):
+        fake = runner(outcome="timeout")
+
+        def answer(body, real=fake.answer):
+            with pytest.MonkeyPatch.context() as patch:
+                reserve = critic_session.reserve_session
+                patch.setattr(
+                    critic_session,
+                    "reserve_session",
+                    functools.partial(reserve, again=body.get("again", False)),
+                )
+                return real(body)
+
+        fake.answer = answer
+        turn_on(root)
+        notify(root, spawned)
+        fake.outcome = "completed"
+        assert notify(root, spawned).status == "nothing" and len(fake.seen) == 1
+        assert notify(root, spawned, again=True).status == "started"
+        assert state(root).status == state_of.RESULT and len(fake.seen) == 2
+        done = notify(root, spawned, again=True)
+        assert done.status == "nothing" and "already has a result" in done.reason

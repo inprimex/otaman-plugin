@@ -100,6 +100,35 @@ def test_the_result_of_a_real_runner_session_is_read_by_core(root, given):
     assert "The list SHALL page." in sent and 'path="specs/paging/spec.md"' in sent
 
 
+RUNNER_RESTARTS = "again" in CRITIC.read_text()
+
+
+@pytest.mark.skipif(
+    not (unit.CORE_RESTARTS and RUNNER_RESTARTS),
+    reason="needs otaman-core (209) and otaman-runner with the explicit restart",
+)
+def test_start_again_runs_a_failed_text_once_more(root, given, tmp_path):
+    harness = tmp_path / "claude"
+    answering = harness.read_text()
+    # the harness dies after the session began: a pass is used and gives no result
+    harness.write_text(answering.replace('say(type="result"', 'sys.exit(1)\nsay(type="result"'))
+    rcd.start_requirement_critique(root, unit.CHANGE)
+    deadline = time.monotonic() + 30
+    while not any(cost.outcome for cost in read_critic_costs(root)):
+        assert time.monotonic() < deadline, unit.state(root)
+        time.sleep(0.1)
+    harness.write_text(answering)
+    assert rcd.start_requirement_critique(root, unit.CHANGE).status == "nothing"
+
+    done = rcd.main(["start", str(root), unit.CHANGE, "--again"])
+    assert done == 0
+    while unit.state(root).status != state_of.RESULT:
+        assert time.monotonic() < deadline + 30, unit.state(root)
+        time.sleep(0.1)
+    first, second = read_critic_costs(root)
+    assert (first.outcome, second.outcome) == ("failed", "completed")
+
+
 def test_documents_too_long_are_not_cut(root, given):
     unit.edit(root, "x" * 200_001)
     rcd.start_requirement_critique(root, unit.CHANGE)
