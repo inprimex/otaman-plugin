@@ -26,7 +26,11 @@ REPO = Path(__file__).resolve().parent.parent
 RUNNER_SRC = REPO.parent / "otaman-runner" / "src"
 
 if os.name == "nt" or not (RUNNER_SRC / "otaman_runner" / "critic.py").is_file():
-    pytest.skip("needs a sibling otaman-runner with critic sessions", allow_module_level=True)
+    pytest.skip(
+        "needs a sibling otaman-runner with critic sessions; CI has none (the repo is "
+        "private), so this runs at the gate on a server with the checkout",
+        allow_module_level=True,
+    )
 sys.path.insert(0, str(RUNNER_SRC))
 
 from otaman_core.critic_session import read_critic_costs  # noqa: E402
@@ -177,3 +181,21 @@ def test_the_reply_carries_the_fields_the_plugin_reads(root, runner):
     from otaman_runner.critic import _result
 
     assert set(client.Reply.__dataclass_fields__) <= set(_result("x"))
+
+
+def test_a_reservation_refused_for_the_stem_is_reported_with_core_s_reason(
+    root, runner, monkeypatch
+):
+    """The request is broken between planning and the runner's reservation."""
+    monkeypatch.setattr(client, "spawn_detached", lambda args: None)
+    stem = propose(root, repos=1)
+    report = scd.dispatch_critique(root, stem)
+    path = root / ".agents" / "bus" / "active" / f"{stem}.md"
+    text = path.read_text().replace("status: pending\n", "status: pending\nrevises: gone\n")
+    path.write_text(text)
+    scd.run_sessions(root, list(report.requests))
+    [request] = messages(root, "*critique-request*.md")
+    assert "not-run: bad-reference: 'gone' names no message" in request
+    [note] = to_human(root)
+    assert "names no message" in note and f"request: {stem}\n" in note
+    assert read_critic_costs(root) == []

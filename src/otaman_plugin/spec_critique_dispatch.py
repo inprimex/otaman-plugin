@@ -384,8 +384,28 @@ def _find_message(bus: Path, stem: str) -> Path:
     raise CritiqueError(f"no bus message {stem!r} under {bus.parent}")
 
 
-def _requests_for(bus: Path, proposal: str) -> dict[int, list[tuple[str, dict[str, str]]]]:
-    """``{pass: [(request stem, its gate record)]}`` already written for *proposal*."""
+def _chain(root: Path, stem: str) -> tuple[list[str], str]:
+    """``(the request and all it revises, why that cannot be followed)``.
+
+    The last stem is the one the proposal is known by. A wrong ``revises``
+    leaves the request alone in its chain; core refuses it a session.
+    """
+    try:
+        from otaman_core.proposal_chain import RevisionError, request_chain
+    except ImportError:
+        return [stem], ""  # a core without `revises`
+    try:
+        return request_chain(root, stem), ""
+    except RevisionError as exc:
+        return [stem], str(exc)
+
+
+def _requests_for(bus: Path, chain: list[str]) -> dict[int, list[tuple[str, dict[str, str]]]]:
+    """``{pass: [(request stem, its gate record)]}`` for the proposal of *chain*.
+
+    That is every request that revises the same first one, not only those
+    *chain* passes through.
+    """
     found: dict[int, list[tuple[str, dict[str, str]]]] = {}
     paths = [
         *bus.glob("*critique-request*.md"),
@@ -393,7 +413,8 @@ def _requests_for(bus: Path, proposal: str) -> dict[int, list[tuple[str, dict[st
     ]
     for path in paths:
         record = _gate_record(path.read_text(encoding="utf-8"))
-        if record.get("proposal") == proposal and record.get("pass", "").isdigit():
+        same = record.get("proposal") in chain or record.get("first") == chain[-1]
+        if same and record.get("pass", "").isdigit():
             found.setdefault(int(record["pass"]), []).append((path.stem, record))
     return found
 
@@ -592,32 +613,53 @@ def dispatch_critique(
         raise CritiqueError(f"{path.name} has no '## Subject:' line")
     title = match.group(1)
 
-    done = _requests_for(bus, stem)
+    chain, bad_reference = _chain(root, stem)
+    first = chain[-1]
+    done = _requests_for(bus, chain)
+    # What was asked for this request itself, as against its whole proposal.
+    own = {
+        number: mine
+        for number, entries in done.items()
+        if (mine := [entry for entry in entries if entry[1].get("proposal") == stem])
+    }
     last = max(done, default=0)
     # A start that never ran uses no pass: asking for the next one tries it again.
     never_ran = bool(last) and all(
         record.get("session-state") == "not-started" for _, record in _latest(done[last])
     )
-    if last and not next_pass:
-        records = [record for _, record in _latest(done[last])]
+    if own and not next_pass:
+        asked = max(own)
+        records = [record for _, record in _latest(own[asked])]
         return DispatchReport(
             "already-dispatched",
             stem,
             title,
-            pass_index=last,
+            pass_index=asked,
             policy=records[0].get("policy"),
             critics=tuple(record.get("critic", "") for record in records),
-            requests=tuple(name for name, _ in _latest(done[last])),
+            requests=tuple(name for name, _ in _latest(own[asked])),
             layers=_session_layers(records),
             fallback=records[0].get("fallback", ""),
         )
     pass_index = last if never_ran else last + 1
     if pass_index > MAX_PASSES:
+        used_up = f"{MAX_PASSES} critique passes already requested; a third is refused"
+        # A revision that gets no review at all must not look merely unreviewed.
+        gates = _load_gates(root)
+        if not own and gates is not None and SPEC_CRITIQUE_HOOK in gates.hooks:
+            _tell_human_once(
+                bus,
+                first,
+                "critic-session-passes",
+                f"Critic not run: {title}",
+                f"proposal: {first}\n\nrequest: {stem}\n{used_up} for this proposal.",
+            )
         return DispatchReport(
             "pass-limit",
             stem,
             title,
-            reason=f"{MAX_PASSES} critique passes already requested; a third is refused",
+            layers=(Layer("critic", "not-run", reason=used_up), Layer("human", "pending")),
+            reason=used_up,
         )
 
     lint, affected = _stage1(body, title, platform, root)
@@ -681,12 +723,15 @@ def dispatch_critique(
     else:
         stack_reason = why
     selected = critics
-    plan = _plan_sessions(root, stem, critics, pass_index)
+    plan = _plan_sessions(root, stem, critics, pass_index, chain)
     if not critics:
         layers.append(Layer(peer, "not-run", reason=stack_reason))
     elif not plan.on:
         why_none = f"{plan.off_reason}; asked in a running session instead"
         layers.append(Layer(peer, "not-run", critics, f"no fresh session: {why_none}"))
+        if bad_reference:
+            why_wrong = f"wrong revises reference: {bad_reference}"
+            layers.append(Layer(peer, "not-run", critics, why_wrong))
     else:
         critics = plan.start
         if plan.start and plan.blocked:
@@ -708,6 +753,7 @@ def dispatch_critique(
         record = (
             f"## Gate record\n\nproposal: {stem}\nproposer: {proposer}\npass: {pass_index}\n"
             f"policy: {choice.policy}\ncritic: {critic}\n"
+            + (f"first: {first}\n" if first != stem else "")
             + ("mode: fresh-session\n" if plan.on else "")
             + (f"sensitivity: {sensitivity}\n" if sensitivity else "")
             + (f"fallback: {fallback}\n" if fallback else "")
@@ -750,7 +796,7 @@ def dispatch_critique(
         )
         requests.append(written.stem)
 
-    new_record = not last
+    new_record = not own
     if new_record and sensitivity == COFOUNDER_ONLY and proposer and proposer != "human":
         _write_message(
             bus,
@@ -800,16 +846,19 @@ def dispatch_critique(
     if plan.left_out:
         _tell_human_once(
             bus,
-            stem,
+            first,
             "critic-session-limit",
             f"Critic sessions left out by max-sessions: {title}",
-            f"proposal: {stem}\n\nNot run: {', '.join(plan.left_out)}. {plan.limit_reason}.",
+            f"proposal: {first}\n\nrequest: {stem}\n"
+            f"Not run: {', '.join(plan.left_out)}. {plan.limit_reason}.",
         )
+    if plan.failed:
+        _tell_failed(bus, first, stem, title, [f"{who}: {reason}" for who, reason in plan.failed])
     if plan.on and requests:
         if plan.blocked:
             for name in requests:
                 _mark(bus / f"{name}.md", "not-started", plan.blocked)
-            _tell_failed(bus, stem, title, [f"{c}: {plan.blocked}" for c in critics])
+            _tell_failed(bus, first, stem, title, [f"{c}: {plan.blocked}" for c in critics])
         else:
             _start_sessions(root, requests)
     return report
@@ -829,10 +878,11 @@ class _SessionPlan:
     limit_reason: str = ""
     refused: tuple[tuple[str, str], ...] = ()
     blocked: str = ""  # why none of ``start`` can be asked for at all
+    failed: tuple[tuple[str, str], ...] = ()  # those of ``refused`` that are faults
 
 
 def _plan_sessions(
-    root: Path, stem: str, critics: tuple[str, ...], pass_index: int
+    root: Path, stem: str, critics: tuple[str, ...], pass_index: int, chain: list[str]
 ) -> _SessionPlan:
     try:
         from otaman_core import critic_session
@@ -844,13 +894,15 @@ def _plan_sessions(
     if not settings.on:
         return _SessionPlan(False, "critic sessions are not turned on for this program")
     try:
-        used = sum(c.change == stem for c in critic_session.read_critic_costs(root))
+        used = sum(c.change in chain for c in critic_session.read_critic_costs(root))
     except (ValueError, OSError):
         used = 0  # may_start_session refuses with no-record
     limit = f"the limit of {settings.max_sessions} sessions per proposal (max-sessions) is reached"
     start: list[str] = []
     left_out: list[str] = []
     refused: list[tuple[str, str]] = []
+    failed: list[tuple[str, str]] = []
+    faults = {getattr(critic_session, "BAD_REFERENCE", None), critic_session.NO_RECORD}
     # In the order the policy selected them.
     for critic in critics:
         decision = critic_session.may_start_session(
@@ -861,6 +913,8 @@ def _plan_sessions(
             left_out.append(critic)
         elif not decision.allowed:
             refused.append((critic, decision.reason))
+            if decision.code in faults:
+                failed.append((critic, decision.reason))
         else:
             start.append(critic)
     blocked = ""
@@ -875,6 +929,7 @@ def _plan_sessions(
         limit_reason=limit if left_out else "",
         refused=tuple(refused),
         blocked=blocked if start else "",
+        failed=tuple(failed),
     )
 
 
@@ -936,8 +991,10 @@ def _tell_human_once(bus: Path, proposal: str, kind: str, subject: str, body: st
     )
 
 
-def _tell_failed(bus: Path, proposal: str, title: str, failures: list[str]) -> None:
-    body = f"proposal: {proposal}\n\n" + "\n".join(f"- {line}" for line in failures)
+def _tell_failed(bus: Path, proposal: str, request: str, title: str, failures: list[str]) -> None:
+    """*proposal* is the first stem; *request* is the one that was filed."""
+    body = f"proposal: {proposal}\n\nrequest: {request}\n"
+    body += "\n".join(f"- {line}" for line in failures)
     body += "\n\nThe proposal stays in your queue. Nothing is retried by itself."
     _tell_human_once(bus, proposal, "critic-session-failed", f"Critic not run: {title}", body)
 
@@ -953,6 +1010,8 @@ def run_sessions(otaman_root: Path | str, requests: list[str]) -> int:
     failures: list[str] = []
     limited: list[str] = []
     title = proposal = ""
+    firsts: list[str] = []  # one dispatch, so they all agree
+    filed: list[str] = []  # likewise
 
     def one(name: str) -> None:
         nonlocal title, proposal
@@ -960,6 +1019,8 @@ def run_sessions(otaman_root: Path | str, requests: list[str]) -> int:
         text = path.read_text(encoding="utf-8")
         record = _gate_record(text)
         critic, proposal = record["critic"], record["proposal"]
+        firsts.append(record.get("first") or proposal)
+        filed.append(proposal)
         title = re.search(r"spec-critique-request: (.+) \(pass \d+/\d+\)", text).group(1)
 
         def failed(state: str, reason: str) -> None:
@@ -967,7 +1028,7 @@ def run_sessions(otaman_root: Path | str, requests: list[str]) -> int:
             failures.append(f"{critic}: {reason}")
             print(f"{name}: {critic}: {state}: {_one_line(reason)}", flush=True)
 
-        _front, body = _split(_find_message(bus, proposal).read_text(encoding="utf-8"))
+        _front, body = _split(_find_message(bus, record["proposal"]).read_text(encoding="utf-8"))
         endpoint, rubric = sessions.runner_endpoint(), sessions.constitution()
         if endpoint is None or rubric is None:
             failed("not-started", "no runner endpoint or no constitution to send")
@@ -1027,13 +1088,19 @@ def run_sessions(otaman_root: Path | str, requests: list[str]) -> int:
     if limited:
         _tell_human_once(
             bus,
-            proposal,
+            firsts[0],
             "critic-session-limit",
             f"Critic sessions left out by max-sessions: {title}",
-            f"proposal: {proposal}\n\n" + "\n".join(limited),
+            f"proposal: {firsts[0]}\n\nrequest: {filed[0]}\n" + "\n".join(limited),
         )
     if failures:
-        _tell_failed(bus, proposal, title, failures)
+        _tell_failed(
+            bus,
+            firsts[0] if firsts else proposal,
+            filed[0] if filed else proposal,
+            title,
+            failures,
+        )
     return 3 if failures or limited else 0
 
 

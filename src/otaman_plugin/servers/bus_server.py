@@ -1790,6 +1790,7 @@ def otaman_propose(
     what_needs_to_change: str = "",
     why_needed: str = "",
     affected_repos: str = "",
+    revises: str = "",
 ) -> dict[str, Any]:
     """Propose a spec change (creates spec-change-request on bus, blocks the agent).
 
@@ -1822,6 +1823,9 @@ def otaman_propose(
         what_needs_to_change: DEPRECATED alias, mapped to `direction`
         why_needed: DEPRECATED alias, mapped to `problem`
         affected_repos: DEPRECATED alias, mapped to `routing`
+        revises: Message stem of your earlier proposal that this one replaces.
+            Name it when refiling: the two then share the critique passes and
+            sessions. Refused if it is not a proposal of yours.
     """
     root = _find_project_root(cwd)
     if not root:
@@ -1830,6 +1834,18 @@ def otaman_propose(
     agent = _get_agent_identity(root, cwd)
     if not agent:
         return {"error": "No agent identity found"}
+
+    # Checked before anything is written: a wrong reference files nothing.
+    revises = revises.strip()
+    if revises:
+        try:
+            from otaman_core.proposal_chain import RevisionError, first_request_stem
+        except ImportError:
+            return {"error": "The installed otaman-core cannot check `revises`. Nothing was filed."}
+        try:
+            first_request_stem(root, revises, proposer=agent)
+        except RevisionError as exc:
+            return {"error": f"Refusing to propose — revises: {exc}. Nothing was filed."}
 
     now = datetime.now(timezone.utc)
     now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1906,7 +1922,7 @@ priority: high
 type: spec-change-request
 timestamp: {now_iso}
 status: pending
----
+{f"revises: {revises}{chr(10)}" if revises else ""}---
 
 {body}"""
 

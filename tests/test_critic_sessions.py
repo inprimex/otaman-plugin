@@ -172,7 +172,8 @@ class TestOn:
         report = scd.dispatch_critique(root, stem)
         assert report.status == "not-started" and spawned == []
         assert "no runner" in layer(report, "not-run")["repo-a-agent"]
-        assert len(to_human(root)) == 1
+        [note] = to_human(root)
+        assert f"request: {stem}\n" in note
         again = scd.dispatch_critique(root, stem)
         assert again.status == "already-dispatched"
         assert "no runner" in layer(again, "not-run")["repo-b-agent"]
@@ -293,3 +294,120 @@ class TestWhatComesBack:
         assert code == 3
         [note] = to_human(root)
         assert says in note and "repo-b-agent" not in note.split("## Subject")[1]
+
+
+def refile(root, revises, n):
+    """A proposal that says it replaces *revises*."""
+    stem = propose(root, repos=2, n=n)
+    path = root / ".agents" / "bus" / "active" / f"{stem}.md"
+    text = path.read_text().replace("status: pending\n", f"status: pending\nrevises: {revises}\n")
+    path.write_text(text)
+    return stem
+
+
+def reserve(root, stem, report):
+    """The lines the runner would have written for *report*'s sessions."""
+    for critic in report.critics:
+        decision = critic_session.reserve_session(
+            root, stem, critic=critic, pass_index=report.pass_index
+        )
+        assert decision.allowed, decision.reason
+
+
+class TestRevisions:
+    def test_a_revision_takes_the_next_pass_and_a_third_is_refused(self, root, spawned):
+        endpoint()
+        turn_on(root, "auto-start: true, max-sessions: 0")
+        first = propose(root)
+        one = scd.dispatch_critique(root, first)
+        reserve(root, first, one)
+        second = refile(root, first, n=1)
+        two = scd.dispatch_critique(root, second)
+        assert (two.status, two.pass_index) == ("dispatched", 2)
+        reserve(root, second, two)
+        assert {c.change for c in critic_session.read_critic_costs(root)} == {first}
+        assert scd.dispatch_critique(root, second).status == "already-dispatched"
+
+        third = scd.dispatch_critique(root, refile(root, second, n=2))
+        assert third.status == "pass-limit" and third.requests == ()
+        assert "critique passes" in third.layers[0].reason and third.layers[0].state == "not-run"
+        [note] = to_human(root)
+        assert f"proposal: {first}\n" in note
+
+    def test_two_revisions_of_one_request_share_its_passes(self, root, spawned):
+        endpoint()
+        turn_on(root)
+        first = propose(root)
+        scd.dispatch_critique(root, first)
+        scd.dispatch_critique(root, refile(root, first, n=1))
+        assert scd.dispatch_critique(root, refile(root, first, n=2)).status == "pass-limit"
+
+    def test_the_session_limit_covers_the_whole_chain(self, root, spawned):
+        """Spec scenario "refiling does not reset the limit"."""
+        endpoint()
+        turn_on(root, "auto-start: true, max-sessions: 2")
+        first = propose(root)
+        reserve(root, first, scd.dispatch_critique(root, first))
+        second = refile(root, first, n=1)
+        report = scd.dispatch_critique(root, second)
+        assert report.status == "not-started" and len(spawned) == 1
+        assert all("limit of 2" in why for why in layer(report, "not-run").values())
+        [note] = to_human(root)
+        assert f"proposal: {first}\n" in note and f"request: {second}\n" in note
+
+    def test_a_wrong_reference_starts_nothing_and_names_the_value(self, root, spawned):
+        endpoint()
+        turn_on(root)
+        stem = refile(root, "no-such-message", n=1)
+        report = scd.dispatch_critique(root, stem)
+        assert report.status == "not-started" and spawned == []
+        assert all("no-such-message" in why for why in layer(report, "not-run").values())
+        [note] = to_human(root)
+        assert "no-such-message" in note
+        assert f"proposal: {stem}\n" in note and f"request: {stem}\n" in note
+
+    def test_a_wrong_reference_is_named_with_sessions_off(self, root, spawned):
+        (root / "verification-gates.yaml").write_text(GATES)
+        report = scd.dispatch_critique(root, refile(root, "no-such-message", n=1))
+        assert any("no-such-message" in x.reason for x in report.not_run)
+
+    def test_a_request_core_cannot_find_is_reported_as_that(self, root, spawned):
+        """Deeper in the archive than core looks: no reservation is possible."""
+        endpoint()
+        turn_on(root)
+        stem = propose(root)
+        bus = root / ".agents" / "bus"
+        deep = bus / "archive" / "2027" / "01"
+        deep.mkdir(parents=True)
+        (bus / "active" / f"{stem}.md").rename(deep / f"{stem}.md")
+        report = scd.dispatch_critique(root, stem)
+        assert report.status == "not-started" and spawned == []
+        assert all("names no message" in why for why in layer(report, "not-run").values())
+        assert len(to_human(root)) == 1
+
+
+class TestMcpProposeRevises:
+    def propose(self, root, monkeypatch, revises):
+        from otaman_plugin.servers import bus_server
+
+        monkeypatch.setattr(bus_server, "_find_project_root", lambda _cwd: root)
+        monkeypatch.setattr(bus_server, "_get_agent_identity", lambda _root, _cwd: "someone")
+        fields = dict.fromkeys(
+            ("problem", "evidence", "impact", "direction", "scope", "routing", "workaround"),
+            "repo-a. measured.",
+        )
+        tool = getattr(bus_server.otaman_propose, "fn", bus_server.otaman_propose)
+        return tool(str(root), "paging again", revises=revises, **fields)
+
+    def test_the_reference_is_filed(self, root, spawned, monkeypatch):
+        first = propose(root)
+        result = self.propose(root, monkeypatch, first)
+        assert result.get("proposed"), result
+        text = (root / ".agents" / "bus" / "active" / f"{result['message']}.md").read_text()
+        assert f"\nrevises: {first}\n---\n" in text
+
+    @pytest.mark.parametrize("revises", ["no-such-message", "../platform.yaml", "a\nstatus: x"])
+    def test_a_wrong_reference_files_nothing(self, root, spawned, monkeypatch, revises):
+        result = self.propose(root, monkeypatch, revises)
+        assert "Nothing was filed" in result["error"]
+        assert messages(root, "*.md") == []
