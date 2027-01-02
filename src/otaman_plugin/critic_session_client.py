@@ -27,16 +27,16 @@ from typing import Any
 #: Longer than the runner's 600 s session limit, as the runner asks. No retry.
 CLIENT_TIMEOUT_S = 660.0
 
-_CONSTITUTION = Path("skills") / "spec-critique-constitution" / "SKILL.md"
+_PROPOSAL_RUBRIC = "spec-critique-constitution"
 _FENCE = re.compile(r"```(?:yaml|yml|json)?[ \t]*\n(.*?)\n[ \t]*```", re.DOTALL)
 
 
-def constitution() -> tuple[str, str] | None:
-    """``(text, version)`` of the rubric this install carries, or ``None``."""
+def constitution(rubric: str = _PROPOSAL_RUBRIC) -> tuple[str, str] | None:
+    """``(text, version)`` of the *rubric* this install carries, or ``None``."""
     here = Path(__file__).resolve().parent
     for base in (here, here.parent.parent):  # wheel layout, then source tree
         try:
-            text = (base / _CONSTITUTION).read_text(encoding="utf-8")
+            text = (base / "skills" / rubric / "SKILL.md").read_text(encoding="utf-8")
         except OSError:
             continue
         version = re.search(r"^version:\s*[\"']?([\w.-]+)", text, re.MULTILINE)
@@ -81,6 +81,11 @@ class Reply:
     session: str | None = None
     findings: str | None = None
     record_error: str | None = None
+    model: str | None = None
+    level: int | None = None
+    pass_index: int | None = None
+    #: The digest of the documents a requirement session read.
+    text: str | None = None
 
 
 def start_session(
@@ -127,6 +132,10 @@ def start_session(
         body.get("session"),
         body.get("findings"),
         body.get("record_error"),
+        model=body.get("model"),
+        level=body.get("level"),
+        pass_index=body.get("pass_index"),
+        text=body.get("text"),
     )
 
 
@@ -149,8 +158,10 @@ def parse_findings(raw: str) -> list[tuple[int, str, str]]:
     return found
 
 
-def spawn_detached(args: Sequence[str]) -> None:
-    """Run ``python -m otaman_plugin.spec_critique_dispatch <args>`` on its own.
+def spawn_detached(
+    args: Sequence[str], *, module: str = "otaman_plugin.spec_critique_dispatch"
+) -> None:
+    """Run ``python -m <module> <args>`` on its own.
 
     A new session, no inherited pipes: it goes on when the caller exits, and its
     output is kept in ``~/.otaman/logs/critic-sessions.log``.
@@ -165,7 +176,7 @@ def spawn_detached(args: Sequence[str]) -> None:
     )
     with open(log, "ab") as handle:
         subprocess.Popen(
-            [sys.executable, "-m", "otaman_plugin.spec_critique_dispatch", *args],
+            [sys.executable, "-m", module, *args],
             stdin=subprocess.DEVNULL,
             stdout=handle,
             stderr=handle,

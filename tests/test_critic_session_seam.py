@@ -178,9 +178,12 @@ def test_the_reply_carries_the_fields_the_plugin_reads(root, runner):
     assert reply.session and reply.findings == unit.REPLY and reply.record_error is None
     assert client.parse_findings(reply.findings)[1] == (5, "comment", "unverified")
     # The shape is the runner's own, not one written down here.
-    from otaman_runner.critic import _result
+    from otaman_runner import critic
 
-    assert set(client.Reply.__dataclass_fields__) <= set(_result("x"))
+    read = set(client.Reply.__dataclass_fields__)
+    if not hasattr(critic, "RequirementRequest"):  # a runner before requirement sessions
+        read -= {"model", "level", "pass_index", "text"}
+    assert read <= set(critic._result("x"))
 
 
 def test_a_reservation_refused_for_the_stem_is_reported_with_core_s_reason(

@@ -2287,7 +2287,9 @@ def otaman_notify_change(cwd: str, change_name: str) -> dict[str, Any]:
     Returns:
         Dict with keys: ``change_name``, ``recipients``, ``message_path``,
         ``map_tasks_called``, ``map_tasks_path``, ``tasks_md_path``,
-        plus ``error`` when something failed (and ``exit_code``).
+        plus ``error`` when something failed (and ``exit_code``), and
+        ``requirement_critique``: whether an ``authored`` change's critique
+        started, and if not why.
     """
     root = _find_project_root(cwd)
     if not root:
@@ -2307,6 +2309,12 @@ def otaman_notify_change(cwd: str, change_name: str) -> dict[str, Any]:
 
     exit_code, summary = notify_change(root, change_name)
     summary["exit_code"] = exit_code
+    if "error" not in summary:
+        # critique-depth-by-mistake-level 3.2: the notification starts it, also
+        # when the dispatch gate refused (an authored change is not yet approved).
+        from otaman_plugin.requirement_critique_dispatch import start_requirement_critique
+
+        summary["requirement_critique"] = start_requirement_critique(root, change_name).render()
     return summary
 
 
