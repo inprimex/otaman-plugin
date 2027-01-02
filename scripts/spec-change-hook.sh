@@ -378,6 +378,24 @@ if echo "$CHANGED_FILES" | grep -qiE 'tasks\.md$'; then
     fi
 fi
 
+# The requirement critique of an authored change (critique-depth-by-mistake-level
+# 3.2). It says nothing where the program has not turned it on, starts the
+# session in a process of its own, and never fails the commit.
+if [[ -n "$_SPEC_CHANGE_DIRS" ]]; then
+    CRITIQUE_PYTHON="$(resolve_otaman_python "$_why_root" otaman_plugin 2>/dev/null)" \
+        || CRITIQUE_PYTHON=""
+    if [[ -n "$CRITIQUE_PYTHON" ]]; then
+        while IFS= read -r _cn; do
+            [[ -z "$_cn" || "$_cn" == "archive" ]] && continue
+            "$CRITIQUE_PYTHON" -m otaman_plugin.requirement_critique_dispatch \
+                start "$PROJECT_ROOT" "$_cn" --quiet >&2 || true
+        done <<< "$_SPEC_CHANGE_DIRS"
+    else
+        echo "[spec-change-hook] no Python able to import otaman_plugin;" \
+             "no requirement critique can start from this commit" >&2
+    fi
+fi
+
 # Archive backstop (blocked-entry-lifecycle 1.2): a change moving into
 # openspec/changes/archive/ sweeps any live blocked entry — either Kind —
 # whose **Change**: field names it, across EVERY agent's blocked file. The

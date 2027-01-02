@@ -240,6 +240,8 @@ def build_critique_result(
     policy: str | None = None,
     session: str | None = None,
     reply: str = "",
+    level: int | None = None,
+    model: str | None = None,
 ) -> CritiqueResultMessage:
     """Build the `spec-proposal-critique-result` reply envelope (D1, D3).
 
@@ -252,26 +254,40 @@ def build_critique_result(
     verdict = derive_verdict(findings)
     lines = [
         f"verdict: {verdict}",
+        "kind: proposal",
+        # A running agent's level and model are nobody's to declare.
+        f"level: {level or 'not declared'}",
+        f"model: {model or 'not known'}",
         f"critic: {critic!r}",
         *([f"policy: {policy}"] if policy else []),
         f"constitution_version: {constitution_version!r}",
         f"pass_index: {pass_index}",
         f"session: {session or 'none (an agent in a running session, not a fresh critic)'}",
-        "findings:",
+        *finding_lines(findings),
+        NOT_LOOKED_FOR,
+        *quoted_reply(reply),
     ]
+    body = "\n".join(lines)
+    subject = f"Critique: {change} — {verdict}"
+    return CritiqueResultMessage(to=proposer, cc=("spec-agent",), subject=subject, body=body)
+
+
+def finding_lines(findings: list[CritiqueFinding]) -> list[str]:
+    """The ``findings:`` block of a result, as the surfaces read it."""
+    lines = ["findings:"]
     for f in findings:
         lines.append(f"  - item: {f.item}")
         lines.append(f"    result: {f.result}")
         lines.append(f"    note: {f.note!r}")
-    lines.append(NOT_LOOKED_FOR)
-    # The whole reply, so that no remark outside the rubric is dropped. Quoted,
-    # so that readers of the lines above cannot take one of these for theirs.
-    if reply.strip():
-        lines.append("reply as the critic returned it:")
-        lines += [f"> {line}" for line in reply.strip().splitlines()]
-    body = "\n".join(lines)
-    subject = f"Critique: {change} — {verdict}"
-    return CritiqueResultMessage(to=proposer, cc=("spec-agent",), subject=subject, body=body)
+    return lines
+
+
+def quoted_reply(reply: str) -> list[str]:
+    """The whole reply, so that no remark outside the rubric is dropped. Quoted,
+    so that readers of the other lines cannot take one of these for theirs."""
+    if not reply.strip():
+        return []
+    return ["reply as the critic returned it:", *(f"> {x}" for x in reply.strip().splitlines())]
 
 
 class CritiqueError(ValueError):
@@ -1125,6 +1141,8 @@ def run_sessions(otaman_root: Path | str, requests: list[str]) -> int:
                     constitution_version=rubric[1],
                     session=reply.session,
                     reply=reply.findings or "",
+                    level=reply.level,
+                    model=reply.model,
                 )
             except ValueError as exc:  # CritiqueError too
                 failed("failed", f"the session's reply could not be recorded: {exc}")
@@ -1188,6 +1206,8 @@ def record_critique_result(
     constitution_version: str,
     session: str | None = None,
     reply: str = "",
+    level: int | None = None,
+    model: str | None = None,
 ) -> Path:
     """Write the ``spec-proposal-critique-result`` for one critique request.
 
@@ -1238,6 +1258,8 @@ def record_critique_result(
         policy=record["policy"],
         session=session,
         reply=reply,
+        level=level,
+        model=model,
     )
     # Findings quote the proposal, so a cofounder-only result is not copied on.
     cc = () if record.get("sensitivity") == COFOUNDER_ONLY else result.cc
