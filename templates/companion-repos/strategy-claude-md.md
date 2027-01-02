@@ -1,6 +1,6 @@
 # {program-name}-strategy — CLAUDE.md
 
-> **Template**: scaffolded by `otaman init companion-repos --repo strategy`
+> **Template**: scaffolded by `otaman init companion-repos --repos strategy`
 > Placeholders in `{...}` are filled at scaffold time from `platform.yaml`.
 > Remove this header block after scaffold.
 

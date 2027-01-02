@@ -62,7 +62,7 @@ If you don't yet have a project to point at, you can scaffold an empty
 launcher and fill it in by hand later:
 
 ```bash
-otaman launcher ~/launchers/test --plugin-path /path/to/otaman-plugin
+otaman launcher ~/launchers/test
 ```
 
 ---
