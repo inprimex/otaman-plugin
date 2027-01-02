@@ -104,7 +104,8 @@ class TestDegradation:
         r = sd.drain("spec-agent", _config(), tmp_path)
         assert r.verdict == sd.SWEEP_UNAVAILABLE
         assert not r.performed
-        assert "upgrade" in r.reason
+        assert "`otaman upgrade` shows how" in r.reason
+        assert "`otaman launcher refresh`" in r.reason
 
     def test_sweep_supported_reads_the_action_list(self, monkeypatch):
         def fake(*a, **k):
