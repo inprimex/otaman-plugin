@@ -20,7 +20,7 @@ that is the reason text the layer renders.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -274,6 +274,27 @@ class CriticChoice:
         return self.critic is not None
 
 
+def without_authors(
+    config: VerificationGatesConfig, context: SelectionContext, authors: frozenset[str] | set[str]
+) -> tuple[VerificationGatesConfig, SelectionContext]:
+    """*config* and *context* with *authors* taken out of what a policy selects from.
+
+    Done before selection, so the hook's fallback applies when it empties the
+    choice. core excludes one proposer; a text may have had several authors.
+    """
+    context = replace(
+        context,
+        candidates=tuple(a for a in context.candidates if a not in authors),
+        repo_owners={r: o for r, o in context.repo_owners.items() if o not in authors},
+        consumers=tuple(a for a in context.consumers if a not in authors),
+        agent_roles={a: () if a in authors else r for a, r in context.agent_roles.items()},
+    )
+    # An excluded agent keeps its row with no roles: an empty table would read as
+    # an undeclared one.
+    roles = {a: () if a in authors else r for a, r in config.roles.items()}
+    return replace(config, roles=roles), context
+
+
 def select_critic(
     platform: Any,
     affected_repos: tuple[str, ...] | list[str] | set[str],
@@ -282,6 +303,7 @@ def select_critic(
     config: VerificationGatesConfig | None = None,
     hook: str = SPEC_CRITIQUE_HOOK,
     exclude: frozenset[str] | set[str] = frozenset(),
+    authors: frozenset[str] | set[str] = frozenset(),
     sensitivity: str | None = None,
     agent_roles: dict[str, tuple[str, ...]] | None = None,
     target_role: str | None = None,
@@ -332,6 +354,8 @@ def select_critic(
         agent_roles=agent_roles,
         target_role=target_role,
     )
+    if others := set(authors) - {proposer}:  # *proposer* itself is core's to exclude
+        config, ctx = without_authors(config, ctx, others)
     try:
         result = select_critics(config, hook, ctx)
     except VerificationGatesError:

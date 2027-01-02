@@ -18,13 +18,13 @@ import argparse
 import re
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from otaman_plugin import critic_session_client as sessions
 from otaman_plugin import spec_critique_dispatch as proposal_gate
-from otaman_plugin.critic_selection import build_context
+from otaman_plugin.critic_selection import build_context, without_authors
 
 #: The line that ties a "told once" message to its change.
 _MARKER = "change: {}\n"
@@ -158,14 +158,7 @@ def choose_critic(
         affected_repos=_affected(program, change_dir),
         sensitivity=sensitivity,
     )
-    context = replace(
-        context,
-        candidates=tuple(a for a in context.candidates if a not in excluded),
-        repo_owners={r: o for r, o in context.repo_owners.items() if o not in excluded},
-    )
-    # An excluded agent keeps its row with no roles: an empty table would read as
-    # an undeclared one.
-    gates = replace(gates, roles={a: () if a in excluded else r for a, r in gates.roles.items()})
+    gates, context = without_authors(gates, context, excluded)
     selected = select_critics(gates, REQUIREMENT_HOOK, context)
     if selected.critics:
         return selected.critics[0], ""

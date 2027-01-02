@@ -42,6 +42,7 @@ from otaman_plugin.critic_selection import (
     build_context,
     cofounder_stack,
     select_critic,
+    without_authors,
 )
 
 if TYPE_CHECKING:
@@ -576,6 +577,7 @@ def _fallback_reason(
     affected: list[str],
     *,
     proposer: str,
+    authors: frozenset[str],
     sensitivity: str | None,
     used: str | None,
 ) -> str:
@@ -589,6 +591,8 @@ def _fallback_reason(
     context = build_context(
         platform, affected_repos=tuple(affected), proposer=proposer, sensitivity=sensitivity
     )
+    earlier = authors - {proposer}
+    alone, context = without_authors(alone, context, earlier)
     first = select_critics(alone, SPEC_CRITIQUE_HOOK, context)
     if primary == "stakeholder-affected" and not affected:
         why = "no declared repo was recognised in the Routing section"
@@ -598,6 +602,8 @@ def _fallback_reason(
         why = f"no clearance for {sensitivity!r}: {', '.join(first.dropped_uncleared)}"
     elif first.excluded_proposer:
         why = f"it selected only the proposer, {proposer}, who cannot review their own proposal"
+    elif earlier:
+        why = f"it selected nobody but those who wrote it: {', '.join(sorted(authors))}"
     else:
         why = "it selected nobody"
     return f"{primary} picked no critic ({why}); {used} was used instead"
@@ -608,6 +614,32 @@ def _result_command(root: Path, request: str) -> str:
         f"{_quote(sys.executable)} -m otaman_plugin.spec_critique_dispatch result "
         f"{_quote(root)} {request} --findings findings.json"
     )
+
+
+def _authors(root: Path, stem: str, proposer: str) -> frozenset[str]:
+    """Everyone whose request this one revises, and its own sender.
+
+    A person may revise an agent's request, and that agent still wrote the text.
+    """
+    try:
+        from otaman_core.proposal_chain import RevisionError, revision_chain
+    except ImportError:
+        return frozenset({proposer})  # a core without `revises`
+    try:
+        return frozenset(str(front.get("from")) for _, front in revision_chain(root, stem))
+    except RevisionError:
+        return frozenset({proposer})  # core refuses such a request a session
+
+
+def _copied(root: Path, recipients: tuple[str, ...], sensitivity: str) -> tuple[str, ...]:
+    """Those of *recipients* who may have a copy of a result of class *sensitivity*."""
+    if not sensitivity:
+        return recipients
+    try:
+        cleared = _load_gates(root).cleared_for(sensitivity)
+    except (AttributeError, CritiqueError):  # no gates file, or one that does not parse
+        return ()  # clearance unknown is not cleared
+    return tuple(r for r in recipients if r in cleared)
 
 
 def _filed_sensitivity(root: Path, stem: str, front: Mapping[str, Any]) -> tuple[str | None, str]:
@@ -664,6 +696,7 @@ def dispatch_critique(
     title = match.group(1)
 
     chain, bad_reference = _chain(root, stem)
+    authors = _authors(root, stem, proposer)
     first = chain[-1]
     done = _requests_for(bus, chain)
     # What was asked for this request itself, as against its whole proposal.
@@ -735,7 +768,12 @@ def dispatch_critique(
         )
     else:
         choice = select_critic(
-            platform, affected, proposer=proposer, config=gates, sensitivity=sensitivity
+            platform,
+            affected,
+            proposer=proposer,
+            authors=authors,
+            config=gates,
+            sensitivity=sensitivity,
         )
     # Every affected owner reviews; any other policy names one critic's worth.
     critics = choice.critics if choice.policy == "stakeholder-affected" else choice.critics[:1]
@@ -754,6 +792,7 @@ def dispatch_critique(
             gates,
             affected,
             proposer=proposer,
+            authors=authors,
             sensitivity=sensitivity,
             used=choice.policy,
         )
@@ -766,8 +805,9 @@ def dispatch_critique(
             context = build_context(
                 platform, affected_repos=tuple(affected), proposer=proposer, sensitivity=sensitivity
             )
+            peers, context = without_authors(gates, context, authors - {proposer})
             stack = cofounder_stack(
-                gates, context, hook=SPEC_CRITIQUE_HOOK, self_critique_agent=proposer or None
+                peers, context, hook=SPEC_CRITIQUE_HOOK, self_critique_agent=proposer or None
             )
             stack_reason = next(
                 (x.reason for x in stack.layers if x.layer == "cleared-peer" and x.reason), why
@@ -1261,8 +1301,8 @@ def record_critique_result(
         level=level,
         model=model,
     )
-    # Findings quote the proposal, so a cofounder-only result is not copied on.
-    cc = () if record.get("sensitivity") == COFOUNDER_ONLY else result.cc
+    # Findings quote the proposal, so a restricted result is copied only to the cleared.
+    cc = _copied(root, result.cc, record.get("sensitivity", ""))
     body = f"{result.body}\nproposal: {record['proposal']}\nrequest: {path.stem}\n"
 
     def write(stem_recipient: str, extra: Mapping[str, Any]) -> Path:
