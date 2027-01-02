@@ -459,3 +459,40 @@ def test_the_events_are_wired():
     assert matchers("StopFailure", "waiting-set.sh") == ["|".join(ERRORS)]
     for event in ("PostToolUse", "PostToolUseFailure", "UserPromptSubmit"):
         assert matchers(event, "waiting-clear.sh") == ["*"]
+
+
+# --- 3.5 ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("event", ["PostToolUse", "PostToolUseFailure", "UserPromptSubmit"])
+def test_a_wait_of_a_session_with_no_record_ends_idle(world, event):
+    world.prompt()
+    world.goes_on(event)
+    rec = world.record()
+    assert (rec["state"], rec["task"], rec["blocked_by"]) == ("idle", None, None)
+
+
+@pytest.mark.parametrize("task", [None, ""], ids=["null", "empty"])
+@pytest.mark.parametrize("state", ["idle", "working"])
+def test_a_wait_that_began_with_no_task_ends_idle(world, state, task):
+    world.write_record(state=state, task=task)
+    world.prompt()
+    assert world.record()["state"] == "waiting"
+    world.goes_on()
+    assert world.record()["state"] == "idle"
+
+
+def test_an_error_wait_with_no_task_ends_idle_without_its_reason(world):
+    world.write_record(state="idle", task=None, change=None)
+    world.error()
+    world.goes_on("UserPromptSubmit")
+    rec = world.record()
+    assert rec["state"] == "idle" and "reason" not in rec
+
+
+@pytest.mark.parametrize("task", ["null", "~", "3.5"])
+def test_a_task_that_only_looks_like_no_value_is_still_a_task(world, task):
+    world.write_record(task=task)  # yaml quotes these
+    world.prompt()
+    world.goes_on()
+    assert (world.record()["state"], world.record()["task"]) == ("working", task)
