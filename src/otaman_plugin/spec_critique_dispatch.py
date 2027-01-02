@@ -63,6 +63,9 @@ CRITIQUE_RESULT_TYPE = "spec-proposal-critique-result"
 
 VERDICTS = ("pass", "fail", "has-comments")
 
+#: critique-depth-by-mistake-level: every result says what no critic looked for.
+NOT_LOOKED_FOR = "not looked for: conflicts with code, data and other requirements"
+
 #: The sensitivity class that runs the 4-layer stack (JTBD-59).
 COFOUNDER_ONLY = "cofounder-only"
 _SENDER = "otaman"
@@ -236,6 +239,7 @@ def build_critique_result(
     findings: list[CritiqueFinding],
     policy: str | None = None,
     session: str | None = None,
+    reply: str = "",
 ) -> CritiqueResultMessage:
     """Build the `spec-proposal-critique-result` reply envelope (D1, D3).
 
@@ -259,6 +263,12 @@ def build_critique_result(
         lines.append(f"  - item: {f.item}")
         lines.append(f"    result: {f.result}")
         lines.append(f"    note: {f.note!r}")
+    lines.append(NOT_LOOKED_FOR)
+    # The whole reply, so that no remark outside the rubric is dropped. Quoted,
+    # so that readers of the lines above cannot take one of these for theirs.
+    if reply.strip():
+        lines.append("reply as the critic returned it:")
+        lines += [f"> {line}" for line in reply.strip().splitlines()]
     body = "\n".join(lines)
     subject = f"Critique: {change} — {verdict}"
     return CritiqueResultMessage(to=proposer, cc=("spec-agent",), subject=subject, body=body)
@@ -1109,7 +1119,12 @@ def run_sessions(otaman_root: Path | str, requests: list[str]) -> int:
                     CritiqueFinding(*row) for row in sessions.parse_findings(reply.findings or "")
                 ]
                 record_critique_result(
-                    root, name, findings, constitution_version=rubric[1], session=reply.session
+                    root,
+                    name,
+                    findings,
+                    constitution_version=rubric[1],
+                    session=reply.session,
+                    reply=reply.findings or "",
                 )
             except ValueError as exc:  # CritiqueError too
                 failed("failed", f"the session's reply could not be recorded: {exc}")
@@ -1172,6 +1187,7 @@ def record_critique_result(
     *,
     constitution_version: str,
     session: str | None = None,
+    reply: str = "",
 ) -> Path:
     """Write the ``spec-proposal-critique-result`` for one critique request.
 
@@ -1221,6 +1237,7 @@ def record_critique_result(
         findings=findings,
         policy=record["policy"],
         session=session,
+        reply=reply,
     )
     # Findings quote the proposal, so a cofounder-only result is not copied on.
     cc = () if record.get("sensitivity") == COFOUNDER_ONLY else result.cc
@@ -1303,7 +1320,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         findings, version = _read_findings(raw, args.constitution_version)
         written = record_critique_result(
-            args.root, args.request, findings, constitution_version=version
+            args.root, args.request, findings, constitution_version=version, reply=raw
         )
         print(f"recorded: {written.name}")
         return 0

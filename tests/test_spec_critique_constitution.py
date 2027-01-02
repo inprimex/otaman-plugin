@@ -35,6 +35,6 @@ def test_evidence_about_something_else_can_still_fail():
 
 def test_the_version_is_the_same_everywhere_in_the_rubric():
     version = client.constitution()[1]
-    assert version == "1.1.0"
+    assert version == "1.2.0"
     assert f"# Spec-Critique Constitution v{version}" in TEXT
     assert f'constitution_version: "{version}"' in TEXT

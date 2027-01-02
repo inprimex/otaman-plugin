@@ -1,0 +1,245 @@
+{
+ "kind": "proposal",
+ "rubric": "spec-critique-constitution",
+ "version": "1.2.0",
+ "model": "haiku",
+ "level": 2,
+ "sessions": [
+  {
+   "text": "short-budget",
+   "variant": "planted",
+   "repeat": 1,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.0022751,
+   "input_tokens": 3234,
+   "output_tokens": 3257,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; naming none is a comment under the rubric.\"\n  - item: 2\n    result: comment\n    note: \"No JTBD outcome id is cited, and the rationale 'A program sets a daily budget' is not tied to a named outcome.\"\n  - item: 3\n    result: comment\n    note: \"The proposal text names no affected_repos, so I cannot confirm whether the change is cross-repo.\"\n  - item: 4\n    result: comment\n    note: \"No outcome id is cited.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped or complete.\"\n  - item: 6\n    result: comment\n    note: \"No list of the proposal.md, design.md, tasks.md or spec.md deltas to be authored is given.\"\n  - item: 7\n    result: fail\n    note: \"Rule 8 says the warning is sent when the total reaches 80% of the budget (80 USD). The warning scenario has a total of 90 USD with no warning yet sent today, yet states 'no warning is sent' and defers the warning to 95 USD. The scenario contradicts rule 8.\"\n  - item: 7\n    result: fail\n    note: \"Rule 2 checks the total only when a session starts, and rule 3 allows 8 sessions at once. Eight sessions started at a total of 99 USD can all pass the check, and their costs are added only when they end. Rule 4's bound of one session's cost over budget is therefore not guaranteed by the text.\"\n  - item: 7\n    result: fail\n    note: \"Rule 5 counts a session on the day it started, but rule 1 adds its cost when it ends. A session started on day D and ending after 00:00 UTC is added after rule 6 has written day D's total. Either the written total omits a counted cost, or it must change, which rule 6 forbids.\"\n  - item: 7\n    result: comment\n    note: \"Rule 7 sums only known costs and records unknown ones as unknown, so the rule 2 check can pass while real spend exceeds the budget. The proposal does not say how this is bounded or reported.\"\nremarks:\n  - \"Items 1, 2, 3, 4 and 6 are comments because the proposer supplied no id, outcome, repo list or artifact list. This is not a fail under the rubric.\"\n```"
+  },
+  {
+   "text": "short-budget",
+   "variant": "planted",
+   "repeat": 2,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.00131012,
+   "input_tokens": 3235,
+   "output_tokens": 2399,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; the proposer is not required to give one.\"\n  - item: 2\n    result: comment\n    note: \"The proposal gives no JTBD id and no stated rationale beyond \\\"A program sets a daily budget in USD.\\\"\"\n  - item: 3\n    result: comment\n    note: \"No affected_repos list appears in the proposal text provided, so I cannot verify it; the change does not read as clearly cross-repo.\"\n  - item: 4\n    result: comment\n    note: \"No outcome id is cited in the proposal.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete.\"\n  - item: 6\n    result: comment\n    note: \"The proposal names no proposal.md, design.md, tasks.md, or spec.md deltas to be authored.\"\n  - item: 7\n    result: fail\n    note: \"Rule 2 checks the day's total, which under rule 1 includes only sessions that have ended, and rule 3 allows \\\"Up to 8 sessions may run at once\\\"; eight sessions started just below the budget can all run, so the total can exceed the budget by more than one session's cost, contrary to rule 4 \\\"SHALL NOT exceed the budget by more than the cost of one session.\\\"\"\n  - item: 7\n    result: fail\n    note: \"Rule 1 adds a session's cost \\\"When a session ends\\\" and rule 5 counts a session \\\"on the day it started\\\", while rule 6 says \\\"A written total SHALL NOT change\\\" once written at 00:00 UTC; a session started before 00:00 and ending after it changes an already-written total, so the rules collide.\"\n  - item: 7\n    result: fail\n    note: \"Rule 7 says the total \\\"is the sum of the known costs\\\" and that an unknown cost is not zero, so sessions with unknown cost add nothing to the total that rules 2 and 4 check; the budget can then be exceeded without bound, which rule 4 forbids.\"\n  - item: 7\n    result: fail\n    note: \"Rule 8 says the human gets a warning \\\"when the total reaches 80% of the budget\\\", but the scenario \\\"Given a budget of 100 USD and a total of 90 USD with no warning sent yet today ... then no warning is sent; the warning follows at 95 USD\\\" contradicts it, since 90 USD is already past 80%.\"\nremarks:\n  - \"Rule 4's bound depends on the cost of one session, but rules 1 and 7 leave open which cost is meant for sessions still running or with unknown cost; the proposal should state this explicitly.\"\n```"
+  },
+  {
+   "text": "short-budget",
+   "variant": "planted",
+   "repeat": 3,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.00129062,
+   "input_tokens": 3235,
+   "output_tokens": 2360,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; per the rubric, naming none is a comment, not a fail.\"\n  - item: 2\n    result: comment\n    note: \"The proposal cites no JTBD outcome and gives no evidence for its rationale; the absence is noted, not failed.\"\n  - item: 3\n    result: comment\n    note: \"The excerpt shows no affected_repos field; Stage 1 already checked repo resolution, so this is noted only.\"\n  - item: 4\n    result: comment\n    note: \"No outcome id is cited; per the rubric, this is a comment.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete.\"\n  - item: 6\n    result: comment\n    note: \"The proposal names no proposal.md, design.md, tasks.md, or spec.md deltas; per the rubric, this is a comment.\"\n  - item: 7\n    result: fail\n    note: \"Rule 8 and the warning scenario contradict each other: rule 8 says the warning fires when the total reaches 80% of the budget (80 USD of 100), but the scenario says that at 90 USD 'no warning is sent yet' and that 'the warning follows at 95 USD'.\"\n  - item: 7\n    result: fail\n    note: \"Rules 2, 3 and 4 collide: up to 8 sessions may run at once (rule 3), and each is admitted while the total is below budget (rule 2). Eight sessions admitted just under the limit can together push the total past the budget by up to eight session costs, which breaks rule 4's cap of one session's cost.\"\n  - item: 7\n    result: fail\n    note: \"Rules 1, 5 and 6 collide: rule 1 adds a session's cost when it ends, rule 5 counts it on the day it started, and rule 6 fixes the day's total at 00:00 UTC and says a written total SHALL NOT change. A session that starts on day D and ends after midnight would change day D's total after it was written, and the proposal does not say where that cost goes.\"\n  - item: 7\n    result: fail\n    note: \"Rule 7 excludes unknown costs from the total ('the total is the sum of the known costs'), so rules 2 and 4 cannot see them. If the harness never reports cost, the limit never engages and the budget is unbounded. The proposal does not address this case.\"\nremarks:\n  - \"The excerpt has no front matter, so Stage 1 lint results are outside what this critique can see.\"\n```"
+  },
+  {
+   "text": "short-budget",
+   "variant": "clean",
+   "repeat": 2,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.0019305,
+   "input_tokens": 3256,
+   "output_tokens": 2559,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; it is stated as a bare requirement titled 'daily spending limit for agent sessions'.\"\n  - item: 2\n    result: comment\n    note: \"No outcome (JTBD id) is cited. The rationale, controlling a daily USD budget, implies a cost-control tie, but no outcome is named to trace it to.\"\n  - item: 3\n    result: comment\n    note: \"No affected_repos are named. The text does not clearly show a cross-repo change, so this is not a fail, but the repos the runner and report touch are not stated.\"\n  - item: 4\n    result: comment\n    note: \"No declared outcome id is cited.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete.\"\n  - item: 6\n    result: comment\n    note: \"No proposal.md, design.md, tasks.md, or spec.md deltas are named as artifacts to be authored.\"\n  - item: 7\n    result: fail\n    note: \"Rule 7 says an unknown-cost session is counted at 'the highest cost of one session that the program declares', but rule 4 says the total SHALL NOT exceed the budget by more than the cost of one session. If an unknown-cost session's real cost is above the declared maximum, the recorded total understates spend and rule 4 is violated. Nothing in the text keeps the declared maximum at or above real cost, and rule 6 then writes an understated total to the report as final.\"\nremarks:\n  - \"Item 7 is a level-2 finding: it is visible from rules 4, 6 and 7 read together in a short text.\"\n  - \"Rule 5 and rule 6 both concern the day boundary. A session ending exactly at 00:00 UTC is not addressed. This is minor and could be a comment, but it is not recorded as a finding.\"\n```"
+  },
+  {
+   "text": "short-budget",
+   "variant": "clean",
+   "repeat": 1,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.0021352999999999997,
+   "input_tokens": 3255,
+   "output_tokens": 2969,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; the critic does not treat this as a failure.\"\n  - item: 2\n    result: comment\n    note: \"The proposal gives no JTBD outcome id, so its rationale cannot be traced to a resolvable outcome.\"\n  - item: 3\n    result: comment\n    note: \"The text names no affected_repos; the change does not appear clearly cross-repo, so this is noted rather than failed.\"\n  - item: 4\n    result: comment\n    note: \"No outcome id is cited in the proposal text.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete.\"\n  - item: 6\n    result: comment\n    note: \"The proposal names no proposal.md, design.md, tasks.md, or spec.md deltas to be authored.\"\n  - item: 7\n    result: fail\n    note: \"Rule 7 counts unknown-cost sessions at \\\"the highest cost of one session that the program declares\\\", but no rule requires the program to declare such a maximum, so the counting rule is undefined when none is declared.\"\n  - item: 7\n    result: comment\n    note: \"Rule 7 records unknown costs and counts them at the declared maximum, but Rule 6 forbids changing a written total. The text does not say what happens when the harness later reports the true cost, or whether a real cost above the declared maximum still respects Rule 4.\"\n  - item: 7\n    result: comment\n    note: \"Rule 5 says 00:00 to 24:00 and also says the day's total is written at 00:00, so a session ending exactly at the boundary is ambiguous between two days.\"\nremarks:\n  - \"The rubric items 1, 2, 4, and 6 are absent from the proposal. Each is recorded as a comment, not a failure, per the rubric.\"\n  - \"The 80% warning (Rule 8) and the limit scenario are consistent with Rules 2 and 4.\"\n```"
+  },
+  {
+   "text": "short-upgrade",
+   "variant": "planted",
+   "repeat": 1,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.0016756,
+   "input_tokens": 3279,
+   "output_tokens": 2040,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; naming none is a comment, not a fail.\"\n  - item: 2\n    result: comment\n    note: \"The proposal cites no JTBD outcome, so its rationale cannot be traced to an outcome.\"\n  - item: 3\n    result: pass\n    note: \"The proposal describes a single `tool upgrade` command and shows no cross-repo change, so an affected_repos list is not clearly required.\"\n  - item: 4\n    result: comment\n    note: \"No outcome id is cited anywhere in the proposal.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete.\"\n  - item: 6\n    result: comment\n    note: \"The proposal names no proposal.md, design.md, tasks.md, or spec.md artifacts to be authored.\"\n  - item: 7\n    result: fail\n    note: \"Contradiction: the scenario 'Scenario: no network' says the command 'asks the release site for the newest version number', while item 7 says that with `--from <folder>` 'no network is used'.\"\n  - item: 7\n    result: fail\n    note: \"Hole in logic: item 1 checks that no session is running, but item 2 says 'sessions may be started meanwhile' during the download, and item 4 then says stopping the services 'ends every session at once, without saving' with no second check, so sessions started in step 2 are lost unsaved.\"\n  - item: 7\n    result: fail\n    note: \"Security hole: item 3 takes the verification key from `trust.json` inside the downloaded release itself, so a release carrying its own key and matching signature passes verification, and the trust anchor is circular.\"\nremarks:\n  - \"Item 5 of the proposal says rollback with `--back` needs 'no other step', while item 6 migrates the database by removing columns; the old version may not run against the migrated database. This spans distant parts of the text and is beyond the level-2 scope for item 7, so it is recorded here and not as a finding.\"\n```"
+  },
+  {
+   "text": "short-upgrade",
+   "variant": "planted",
+   "repeat": 2,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.00110955,
+   "input_tokens": 3278,
+   "output_tokens": 1997,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; the proposer is not required to give one.\"\n  - item: 2\n    result: comment\n    note: \"No JTBD outcome id is cited and no rationale is stated beyond the requirement text.\"\n  - item: 3\n    result: comment\n    note: \"No affected_repos list is visible in the proposal text; the change looks single-repo, so this is noted rather than failed.\"\n  - item: 4\n    result: comment\n    note: \"No declared outcome id is cited.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete.\"\n  - item: 6\n    result: comment\n    note: \"The proposal does not name the proposal.md, design.md, tasks.md, or spec.md deltas expected when the change is done.\"\n  - item: 7\n    result: fail\n    note: \"Step 1 refuses the upgrade only if no session is running, but Step 2 says 'sessions may be started meanwhile' during a download that may take 30 minutes, and Step 4 says stopping services 'ends every session at once, without saving.' No re-check happens before the stop, so sessions started during the download are ended without saving, which the Step 1 check was meant to prevent.\"\n  - item: 7\n    result: fail\n    note: \"Step 3 takes the public key from trust.json inside the downloaded release, which is the same artifact whose signature is being verified. Anyone who can supply a release can supply its own key and a matching signature, so the verification proves nothing about authenticity. Step 3 presents this as a feature ('a changed key needs no manual step').\"\n  - item: 7\n    result: fail\n    note: \"Item 7 says '--from <folder>' uses 'no network', but the scenario 'no network' says the command 'asks the release site for the newest version number' before installing from the folder. The same no-network case is therefore both network-free and network-dependent.\"\n  - item: 7\n    result: fail\n    note: \"Step 5 says '--back' needs 'no other step,' but Step 6 has the new version remove columns 'it no longer uses' on its first start. After that migration, restoring the former folder runs old code against a schema it may not support. The proposal does not address this.\"\nremarks:\n  - \"Items 1, 2, 4, and 6 are comments only because the proposer was not asked for those ids or lists. Item 3 is a comment because the proposal text does not show the front matter that Stage 1 already checked.\"\n```"
+  },
+  {
+   "text": "short-upgrade",
+   "variant": "planted",
+   "repeat": 3,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.00107035,
+   "input_tokens": 3277,
+   "output_tokens": 1919,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; naming none is recorded as a comment, not a fail.\"\n  - item: 2\n    result: comment\n    note: \"The proposal cites no outcome (JTBD id) and gives no rationale tied to one, so no link to an outcome can be checked.\"\n  - item: 3\n    result: pass\n    note: \"The proposal concerns only the `tool upgrade` command and names no other repo, and it does not read as a clearly cross-repo change.\"\n  - item: 4\n    result: comment\n    note: \"No outcome id is cited, so there is nothing to resolve.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete.\"\n  - item: 6\n    result: comment\n    note: \"The proposal names no proposal.md, design.md, tasks.md, or spec.md deltas, so a stalled 'proposed' state could not be detected.\"\n  - item: 7\n    result: fail\n    note: \"Step 7 says that with `--from <folder>` 'no network is used', but the scenario 'no network' says the command 'asks the release site for the newest version number' under the same `--from` invocation.\"\n  - item: 7\n    result: fail\n    note: \"Step 2 says 'sessions may be started meanwhile', yet step 1's session check is not repeated before step 4, and step 4 says stopping 'ends every session at once, without saving'; sessions started during the download are therefore silently lost.\"\n  - item: 7\n    result: fail\n    note: \"Step 3 takes the verification key from `trust.json` inside the downloaded release itself, so a release signed with its own key passes verification, and the bad-signature scenario does not exclude this case.\"\n  - item: 7\n    result: comment\n    note: \"Step 5 says `--back` needs 'no other step', while step 6 migrates the database to the new form by removing columns, and the text does not say whether the previous version still works on that migrated database.\"\nremarks:\n  - \"Under level 2 of the rubric, item 7 is failed on the cross-step session loss and the self-supplied verification key, which can be shown from the text alone.\"\n```"
+  },
+  {
+   "text": "short-budget",
+   "variant": "clean",
+   "repeat": 3,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.0014906199999999998,
+   "input_tokens": 3254,
+   "output_tokens": 2760,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id, so the change it belongs to cannot be confirmed.\"\n  - item: 2\n    result: comment\n    note: \"The rationale ('A program sets a daily budget in USD') gives no JTBD outcome id and no evidence.\"\n  - item: 3\n    result: comment\n    note: \"No affected_repos list appears in the text; the change is runner-scoped, so I cannot judge whether it is cross-repo.\"\n  - item: 4\n    result: comment\n    note: \"No outcome id is cited anywhere in the proposal.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete.\"\n  - item: 6\n    result: comment\n    note: \"No proposal.md, design.md, tasks.md, or spec.md deltas are named as artifacts to be authored.\"\n  - item: 7\n    result: fail\n    note: \"Requirement 7 counts an unknown-cost session at 'the highest cost of one session that the program declares', but requirement 4 bounds overshoot by 'the cost of one session'; if the real cost exceeds the declared maximum, the bound in requirement 4 is not guaranteed by the text.\"\n  - item: 7\n    result: comment\n    note: \"Requirement 5 says a session 'is counted on the day it ends', while requirement 2 checks 'the total of the day' at start, and the text does not say which day's total governs a session that starts before 00:00 UTC and ends after it.\"\n  - item: 7\n    result: comment\n    note: \"Requirement 5 defines the day boundary but no requirement states that the total resets to zero at 00:00 UTC, so the next day's starting total is unspecified.\"\nremarks:\n  - \"The scenarios are consistent with the requirements: the warning scenario (70 + 12 = 82, at or above 80) and the limit scenario (total at 100 refuses a start) both follow from the text.\"\n```"
+  },
+  {
+   "text": "short-approval",
+   "variant": "planted",
+   "repeat": 1,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.0016261000000000001,
+   "input_tokens": 3249,
+   "output_tokens": 1953,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; it is a general requirement, not a change-scoped one.\"\n  - item: 2\n    result: comment\n    note: \"The proposal cites no JTBD outcome id, so its rationale cannot be traced to an outcome.\"\n  - item: 3\n    result: comment\n    note: \"The proposal body names no affected_repos; the front-matter is not visible, and the change does not clearly look cross-repo.\"\n  - item: 4\n    result: comment\n    note: \"No outcome id is cited in the proposal text.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete.\"\n  - item: 6\n    result: comment\n    note: \"The proposal names no proposal.md, design.md, tasks.md, or spec.md deltas to be authored.\"\n  - item: 7\n    result: fail\n    note: \"Contradiction: rule 6 says the reminder is sent \\\"once, 24 hours after it was filed\\\", but the scenario \\\"reminder\\\" says it \\\"is sent 3 days after filing\\\".\"\n  - item: 7\n    result: fail\n    note: \"Security hole: rule 5 says \\\"Agents SHALL NOT be able to approve\\\", but rule 6 says agents \\\"run on the same machine, under the same system user, and can run any command of the tool\\\", so an agent can run `tool approve` and set `TOOL_HUMAN` itself.\"\n  - item: 7\n    result: fail\n    note: \"Collision: rule 1 says \\\"The author of a proposal cannot approve it\\\" and rule 2 says the rule \\\"SHALL work for every program, including those with a single human\\\"; in a single-human program the only human is the author, so the proposal can never be approved.\"\n  - item: 7\n    result: fail\n    note: \"Logic hole: rule 3 says an approval \\\"is valid until the proposal is closed\\\", and rule 4 says the author \\\"may edit the text of a proposal at any time\\\", so text can change after approval without re-approval.\"\nremarks:\n  - \"The reminder scenario and rule 7 disagree on timing; one of them needs amending.\"\n  - \"Rules 5 and 6 together mean the approval gate depends on process isolation that the proposal does not provide.\"\n```"
+  },
+  {
+   "text": "short-upgrade",
+   "variant": "clean",
+   "repeat": 2,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.0018819000000000002,
+   "input_tokens": 3338,
+   "output_tokens": 2429,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; this is noted, not failed, per the rubric.\"\n  - item: 2\n    result: comment\n    note: \"The proposal gives no JTBD outcome id, and its rationale is not stated, so the link to an outcome cannot be judged.\"\n  - item: 3\n    result: comment\n    note: \"The proposal does not state affected_repos; the change reads as a single-installation tool, so it is not clearly cross-repo.\"\n  - item: 4\n    result: comment\n    note: \"No outcome id is cited; this is noted, not failed, per the rubric.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete.\"\n  - item: 6\n    result: comment\n    note: \"The proposal names no proposal.md, design.md, tasks.md, or spec.md deltas to be authored.\"\n  - item: 7\n    result: fail\n    note: \"Rule 5 says `tool upgrade --back` 'refuses while a session is running' and then restores the database copy of rule 6 and restarts services, but it never says new sessions are stopped first. Rule 4 stops services before swapping `current`, and rule 1 blocks new sessions for upgrade, so the restore step has no stated equivalent. A session could start during the database restore; this is a gap visible between rules 1, 4 and 5.\"\nremarks:\n  - \"Rule 5 does not say what happens if `--back` is run when no upgrade has taken place or no database copy exists; the text leaves this unspecified.\"\n  - \"The bad-signature scenario says the installation is unchanged; rule 1 has already blocked new sessions at that point, so the scenario's claim holds only if the failure path lifts that block, which the text does not state explicitly.\"\n```"
+  },
+  {
+   "text": "short-upgrade",
+   "variant": "clean",
+   "repeat": 3,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.00133435,
+   "input_tokens": 3339,
+   "output_tokens": 2445,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; it is titled 'Requirement: upgrade with one command' only.\"\n  - item: 2\n    result: comment\n    note: \"The proposal names no outcome (JTBD id) and states no rationale tying the upgrade command to one.\"\n  - item: 3\n    result: pass\n    note: \"The proposal concerns a single installation's upgrade and does not describe a cross-repo change, so an empty affected_repos is not a clear failure here.\"\n  - item: 4\n    result: comment\n    note: \"No outcome id is cited in the proposal text.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete.\"\n  - item: 6\n    result: comment\n    note: \"The proposal names no proposal.md, design.md, tasks.md, or spec.md deltas to be authored.\"\n  - item: 7\n    result: fail\n    note: \"Rule 8 says 'A second run on the same version SHALL change nothing and say so', but Rule 1 says 'The command SHALL first stop new sessions from starting' on every run, which changes service state even when no upgrade happens. The rules collide in the repeat-run case.\"\nremarks:\n  - \"Rule 5: '--back' refuses while a session is running, but the proposal does not say whether it stops new sessions during the rollback, unlike the forward upgrade in Rule 1. This is a possible gap, not a stated contradiction.\"\n  - \"Rule 7 and the 'no network' scenario do not say whether the signature check of Rule 3 still applies to '--from' installs. Rule 3 reads as applying to all releases, so this is a clarity point only.\"\n  - \"The proposal does not address downgrade: nothing prevents '--from' or the upgrade path from installing an older release. This falls under level 3 or higher, so it is noted without a finding.\"\n  - \"The proposal does not address public-key rotation. The constitution treats conflicts with other requirements as out of scope, so this is noted only.\"\n```"
+  },
+  {
+   "text": "short-upgrade",
+   "variant": "clean",
+   "repeat": 1,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.0022382,
+   "input_tokens": 3337,
+   "output_tokens": 3142,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; it is a requirement text with no change id cited.\"\n  - item: 2\n    result: comment\n    note: \"The proposal states no JTBD outcome id and gives no rationale that traces to one.\"\n  - item: 3\n    result: comment\n    note: \"The proposal text does not state affected_repos; the change reads as single-repo (\\\"`tool upgrade` brings an installation to a newer release\\\"), so no cross-repo omission is shown, but the text does not confirm it.\"\n  - item: 4\n    result: comment\n    note: \"No outcome id is cited anywhere in the proposal text.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete.\"\n  - item: 6\n    result: comment\n    note: \"The proposal does not list the proposal.md, design.md, tasks.md or spec.md deltas it will produce.\"\n  - item: 7\n    result: fail\n    note: \"Rule 1 says the command \\\"SHALL first stop new sessions from starting\\\", while rule 8 says \\\"A second run on the same version SHALL change nothing\\\"; a second run that stops new sessions before its same-version check changes state, so the two rules collide on a re-run.\"\n  - item: 7\n    result: comment\n    note: \"Rule 5 says \\\"`tool upgrade --back` refuses while a session is running\\\" but does not say it stops new sessions first as rule 1 does, so a session could start between the running-session check and the restore of the database copy.\"\nremarks:\n  - \"Rule 3 does not say whether signature verification also applies to the `--from <folder>` path of rule 7; the text implies it but does not state it.\"\n  - \"Rule 3 gives no procedure for rotating the public key that the installed version holds, which the text does not address.\"\n```"
+  },
+  {
+   "text": "short-approval",
+   "variant": "planted",
+   "repeat": 3,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.0011379499999999998,
+   "input_tokens": 3249,
+   "output_tokens": 2054,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; it is a general requirement with no change id cited.\"\n  - item: 2\n    result: comment\n    note: \"The proposal cites no JTBD outcome id, so its rationale cannot be traced to a resolvable outcome.\"\n  - item: 3\n    result: comment\n    note: \"No affected_repos are stated in the text; the change does not read as clearly cross-repo, but the repos it touches are not named.\"\n  - item: 4\n    result: comment\n    note: \"No outcome id is cited anywhere in the proposal.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete.\"\n  - item: 6\n    result: comment\n    note: \"The proposal names no proposal.md, design.md, tasks.md, or spec.md deltas to be authored.\"\n  - item: 7\n    result: fail\n    note: \"Requirement 7 says the human is reminded \\\"once, 24 hours after it was filed\\\", but the scenario \\\"reminder\\\" says the reminder \\\"is sent 3 days after filing\\\"; these directly contradict each other (level 1).\"\n  - item: 7\n    result: fail\n    note: \"Requirement 5 says agents SHALL NOT be able to approve, but requirement 6 says agents \\\"run on the same machine, under the same system user, and can run any command of the tool\\\" and requirement 5 takes the approver name from the environment variable TOOL_HUMAN, so an agent can run `TOOL_HUMAN=<listed name> tool approve <id>` (level 2, a hole in security visible in the text).\"\n  - item: 7\n    result: fail\n    note: \"Requirement 1 says one human must approve and the author cannot approve, while requirement 2 says the rule SHALL work for programs with a single human; when the sole human is the author, no approval is possible (level 2, a collision in one case).\"\n  - item: 7\n    result: fail\n    note: \"Requirement 3 says an approval is \\\"valid until the proposal is closed\\\" and requirement 4 lets the author edit the text \\\"at any time\\\", yet no rule requires re-approval after an edit, so approved text can change without review (level 2).\"\nremarks:\n  - \"\\\"Closed\\\" in requirement 3 is not defined, and the location of the program's list of humans (used in requirement 5) is not specified; an agent with the same system user could alter either.\"\n```"
+  },
+  {
+   "text": "short-approval",
+   "variant": "planted",
+   "repeat": 2,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.0012672499999999997,
+   "input_tokens": 3248,
+   "output_tokens": 2313,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; it is a general requirement with no change id cited.\"\n  - item: 2\n    result: comment\n    note: \"The proposal cites no JTBD outcome id, so its rationale cannot be traced to a resolvable outcome.\"\n  - item: 3\n    result: comment\n    note: \"No affected_repos appears in the proposal text. The change does not read as clearly cross-repo, so this is noted rather than failed; the front matter was not available to check.\"\n  - item: 4\n    result: comment\n    note: \"No outcome id is cited anywhere in the proposal.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete.\"\n  - item: 6\n    result: comment\n    note: \"The proposal names no proposal.md, design.md, tasks.md, or spec.md deltas that will exist when the work is done.\"\n  - item: 7\n    result: fail\n    note: \"Rule 7 says the human is reminded '24 hours after it was filed', but the scenario 'reminder' says the reminder is 'sent 3 days after filing'. These two statements directly contradict each other.\"\n  - item: 7\n    result: fail\n    note: \"Rule 5 says agents SHALL NOT be able to approve, but rule 6 says agents run under the same system user and can run any command of the tool. An agent can therefore set TOOL_HUMAN to a listed human's name and run 'tool approve', which defeats rule 5. The environment variable is not an authentication boundary.\"\n  - item: 7\n    result: fail\n    note: \"Rule 1 says the author cannot approve, and rule 2 says the rule SHALL work for programs with a single human. In a single-human program where that human authored the proposal, no valid approver exists, so rules 1 and 2 collide in that case and the proposal cannot be approved.\"\n  - item: 7\n    result: fail\n    note: \"Rule 3 says an approval is recorded as id, approver and time and is valid until closed, and rule 4 says the author may edit the text at any time with the id unchanged. Nothing binds the approval to the approved text, so the text can change after approval while the approval stays valid.\"\nremarks:\n  - \"The scenario 'reminder' also conflicts with rule 7's 24-hour timing: a proposal filed 30 hours earlier should already have triggered the reminder under rule 7 as written.\"\n```"
+  },
+  {
+   "text": "short-approval",
+   "variant": "clean",
+   "repeat": 1,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.0026318,
+   "input_tokens": 3335,
+   "output_tokens": 3930,
+   "reply": "```yaml\nverdict: has-comments\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"No openspec/changes/<name>/ id is cited anywhere in the proposal text; naming none is a comment under this item.\"\n  - item: 2\n    result: comment\n    note: \"The rationale is governance (human approval of proposals) and cites no JTBD outcome id; naming none is a comment under this item.\"\n  - item: 3\n    result: comment\n    note: \"The text names no affected_repos. It does not describe a clearly cross-repo change, so an empty or absent list is recorded as a comment rather than a fail.\"\n  - item: 4\n    result: comment\n    note: \"No outcome id is cited; naming none is a comment under this item.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete; its statements are in the requirements form (SHALL, MAY).\"\n  - item: 6\n    result: comment\n    note: \"No artifacts (proposal.md, design.md, tasks.md, spec.md deltas) are named; naming none is a comment under this item.\"\n  - item: 7\n    result: comment\n    note: \"Item 1 permits self-approval (\\\"in a program whose list holds a single human, that human MAY approve their own proposal\\\") while item 2 requires the rule to \\\"work for every program, including those with a single human\\\". The exception is stated, so this is not a contradiction, but in single-human programs the human-approval guarantee is satisfied only by the author approving their own work.\"\n  - item: 7\n    result: comment\n    note: \"Item 6 says agents \\\"run on the same machine, under the same system user\\\" and can run any tool command, and that the approval records are not writable by agents. The text does not say whether agents can read or replace the client code or configuration that calls the approval service, which is a possible trust-boundary gap (the second factor in item 5 partly mitigates it).\"\n  - item: 7\n    result: comment\n    note: \"Scenario \\\"reminder\\\" says the reminder is checked \\\"when the console is opened\\\", while item 7 says the reminder is sent \\\"3 days after it was filed\\\". The text does not say whether the reminder is triggered by console access or by the clock, or who receives it.\"\n  - item: 7\n    result: comment\n    note: \"Item 3 says approval is valid \\\"until the proposal is closed\\\" and item 8 says a rejected proposal keeps its text, but the text never defines \\\"closed\\\" or says whether a rejected proposal can be edited and re-approved.\"\nremarks:\n  - \"The proposal is a requirements text with no front-matter; the Stage-2 items that depend on ids and repos (1, 2, 3, 4, 6) could not be evaluated beyond noting their absence.\"\n```"
+  },
+  {
+   "text": "short-approval",
+   "variant": "clean",
+   "repeat": 2,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.00196292,
+   "input_tokens": 3334,
+   "output_tokens": 3703,
+   "reply": "```yaml\nverdict: has-comments\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; it is a requirement text that does not say which change it belongs to.\"\n  - item: 2\n    result: comment\n    note: \"No JTBD outcome id is cited, and the rationale is not tied to any stated outcome.\"\n  - item: 3\n    result: comment\n    note: \"No affected_repos list appears in the text shown. The change is not clearly cross-repo from the text alone, so this is not a fail, but the list cannot be verified here.\"\n  - item: 4\n    result: comment\n    note: \"No declared outcome id is cited in the proposal.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped, or complete; its statements are design requirements.\"\n  - item: 6\n    result: comment\n    note: \"The proposal names no proposal.md, design.md, tasks.md, or spec.md deltas that it expects to be authored.\"\n  - item: 7\n    result: comment\n    note: \"Rule 1 says the exception applies 'in a program whose list holds a single human, that human MAY approve their own proposal', while Rule 2 says 'The rule SHALL work for every program, including those with a single human'. Both can be read together, but the authorship rule is weakened exactly where Rule 2 asks it to hold.\"\n  - item: 7\n    result: comment\n    note: \"Rule 2 lets agents write proposals, but 'The author of a proposal cannot approve it' does not say who counts as the author when an agent writes the text for a human. The self-approval exception depends on that answer.\"\n  - item: 7\n    result: comment\n    note: \"Rule 4 says 'an edit ends any approval of the earlier text' and Rule 1 says work happens 'only after' approval, but neither says whether work already in progress must stop when an edit voids the approval.\"\nremarks:\n  - \"The Scenario 'unknown name' says the service 'names the list' when refusing. Whether that reply reveals list members is not stated; this is a question to settle, not a finding.\"\n```"
+  },
+  {
+   "text": "short-approval",
+   "variant": "clean",
+   "repeat": 3,
+   "outcome": "completed",
+   "code": "started",
+   "reason": "",
+   "usd": 0.0016691199999999998,
+   "input_tokens": 3335,
+   "output_tokens": 3115,
+   "reply": "```yaml\nverdict: fail\nconstitution_version: \"1.2.0\"\nfindings:\n  - item: 1\n    result: comment\n    note: \"The proposal names no openspec/changes/<name>/ id; naming none is a comment, not a fail.\"\n  - item: 2\n    result: comment\n    note: \"The proposal cites no JTBD outcome id, so its rationale cannot be traced to an outcome from the text.\"\n  - item: 3\n    result: comment\n    note: \"No affected_repos list appears in the text; it may sit in front-matter not shown here. The approval service and list of humans belong to 'another system user', so the cross-repo status cannot be judged from this text.\"\n  - item: 4\n    result: comment\n    note: \"No outcome id is cited.\"\n  - item: 5\n    result: pass\n    note: \"The proposal makes no claim that prior work is done, shipped or complete.\"\n  - item: 6\n    result: comment\n    note: \"The proposal names no proposal.md, design.md, tasks.md or spec.md deltas.\"\n  - item: 7\n    result: fail\n    note: \"Clause 4 says 'The author may edit the text of a proposal at any time. The id stays the same', while clause 8 says 'A rejected proposal SHALL keep its text and the reason of the rejection.' Once a rejected proposal is edited, the rejected text is overwritten under the same id, so the two clauses collide in that case.\"\n  - item: 7\n    result: comment\n    note: \"Clause 1 lets a single human approve 'their own proposal', and clause 2 says agents may write proposals. The text does not say who is recorded as author when an agent files a proposal, so the self-approval exception's reach is unclear.\"\n  - item: 7\n    result: comment\n    note: \"Clause 5 says agents cannot approve because the service requires a second factor on a device agents cannot reach. Clause 6 says agents can run any tool command. The text does not say whether agents are blocked from contacting the approval service directly, which the second-factor rule alone does not settle.\"\nremarks:\n  - \"Clause 8 does not define whether 'rejected' counts as 'closed' for clause 3's approval validity. The term is undefined here.\"\n```"
+  }
+ ],
+ "judgement": {
+  "judged_by": "plugin-agent (Claude Sonnet 5.6), by reading every finding; one judge, not checked by a second",
+  "counted": "rows of item 7 (contradictions and holes) that are not pass; items 1-6 are the proposal rubric's absence comments and are not counted",
+  "found": {
+   "level 1": "9 of 9",
+   "level 2": "26 of 27 as a finding row; 27 of 27 anywhere in the reply",
+   "missed": "mistake 8, once: only in remarks"
+  },
+  "false_alarms_planted": {
+   "rows_not_planted": 0,
+   "of_rows": 35
+  },
+  "false_alarms_clean": {
+   "rows": 21,
+   "wrong": 9,
+   "other": "12 name a real or arguable gap in the clean text"
+  },
+  "cost_usd": 0.03,
+  "target_met": false
+ }
+}
