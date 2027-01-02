@@ -190,6 +190,14 @@ function Write-ReleaseDifference {
     $otamanCli = Get-Command otaman -ErrorAction SilentlyContinue
     if (-not $otamanCli -or -not $Settings['ssh_default_host']) { return }
     try {
+        # A launcher is a copy, and otaman may be older than it. One without
+        # `launcher resolve` takes the words for the name of a new launcher and
+        # writes that folder, so first ask what it knows: `otaman launcher`
+        # alone prints its usage and does nothing else, in every release.
+        $ErrorActionPreference = 'Continue'  # the usage is on stderr in part
+        $usage = & $otamanCli.Source launcher 2>&1 | Out-String
+        if ($usage -notmatch 'launcher resolve') { return }
+
         $inv = Get-NativeSshInvocation -Settings $Settings
         $sshArgs = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3') + $inv.KeyArgs +
             @($inv.Target, 'cat ~/.otaman/release.yaml')

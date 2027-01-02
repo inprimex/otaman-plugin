@@ -32,10 +32,15 @@ sleep {sleep}
 cat "$STAND_IN/server.yaml" 2>/dev/null
 """
 
-#: ``launcher resolve --compare-release`` as otaman-cli 450 answers it.
+#: ``launcher resolve --compare-release`` as otaman-cli 450 answers it, and the
+#: usage it prints for ``launcher`` alone.
 OTAMAN = """#!{python}
 import os, sys
 from pathlib import Path
+if sys.argv[1:] == ["launcher"]:
+    print("  [!] subcommand or target folder required", file=sys.stderr)
+    print("  otaman launcher resolve [--connection N] -- emit launch-time exports")
+    sys.exit(1)
 if sys.argv[1:4] != ["launcher", "resolve", "--compare-release"]:
     sys.exit(0)
 record = sys.stdin.read()
@@ -47,12 +52,34 @@ print({line!r} if "v2.0.0" in record else "the server not readable")
 """
 
 
-def launch(tmp_path, monkeypatch, *args, record=RECORD, sleep=0, old=False, otaman=True):
+#: 0.5.36 without ``launcher resolve``: any other word is the name of a launcher
+#: to write into the current folder.
+OTAMAN_0536 = """#!{python}
+import sys
+from pathlib import Path
+if sys.argv[1:] == ["launcher"]:
+    print("  [!] subcommand or target folder required", file=sys.stderr)
+    for verb in ("list", "add <path>", "remove <path>", "register <path>", "<target>"):
+        print("  otaman launcher " + verb)
+    sys.exit(1)
+if sys.argv[1:2] == ["launcher"] and sys.argv[2] not in ("list", "add", "remove", "register"):
+    folder = Path(sys.argv[2])
+    folder.mkdir(exist_ok=True)
+    (folder / "launch.ps1").write_text("scaffolded")
+    print("[OK] Wrote " + str(folder / "launch.ps1"))
+"""
+
+
+def launch(
+    tmp_path, monkeypatch, *args, record=RECORD, sleep=0, old=False, otaman=True, script=None
+):
     stand_in = tmp_path / "bin"
     stand_in.mkdir()
     (stand_in / "ssh.exe").write_text(SSH.format(sleep=sleep))
     if otaman:
-        (stand_in / "otaman").write_text(OTAMAN.format(python=sys.executable, line=LINE, old=old))
+        (stand_in / "otaman").write_text(
+            (script or OTAMAN).format(python=sys.executable, line=LINE, old=old)
+        )
     for script in stand_in.iterdir():
         script.chmod(0o755)
     if record is not None:
@@ -99,6 +126,18 @@ def test_a_cli_that_cannot_compare_yet_shows_nothing(tmp_path, monkeypatch):
     result, _, _ = launch(tmp_path, monkeypatch, old=True)
     assert "usage:" not in result.stdout + result.stderr
     assert "otaman releases" not in result.stdout
+    assert "Building 2 sessions" in result.stdout
+
+
+def test_an_otaman_without_resolve_writes_nothing_and_says_nothing(tmp_path, monkeypatch):
+    cwd = tmp_path / "where-the-user-stands"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    result, stand_in, _ = launch(tmp_path, monkeypatch, script=OTAMAN_0536)
+    assert list(cwd.iterdir()) == [], result.stdout + result.stderr
+    said = result.stdout + result.stderr
+    assert "Wrote" not in said and "otaman releases" not in said and "Usage" not in said
+    assert [c for c in calls(stand_in) if "release.yaml" in c] == []
     assert "Building 2 sessions" in result.stdout
 
 
