@@ -22,6 +22,7 @@ Exit codes:
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
@@ -962,7 +963,11 @@ def _record_waivers(
 
 
 def check_dispatch_allowed(
-    tasks_path: Path, config: dict[str, Any], waived: list[str] | None = None
+    tasks_path: Path,
+    config: dict[str, Any],
+    waived: list[str] | None = None,
+    *,
+    program_root: Path | None = None,
 ) -> tuple[bool, list[str]]:
     """Consult the dispatch gate for the change owning *tasks_path*.
 
@@ -1052,7 +1057,15 @@ def check_dispatch_allowed(
     unreadable = False
     stage = "<unset>"
     if check_dispatch_gate_at is not None:
-        decision = check_dispatch_gate_at(meta, policy)
+        # The outcome link is core's to decide, from the program
+        # (outcome-id-key-and-enforcement 3.2). An older core takes no program.
+        program_of: dict[str, Any] = {}
+        if (
+            program_root is not None
+            and "program_root" in inspect.signature(check_dispatch_gate_at).parameters
+        ):
+            program_of["program_root"] = program_root
+        decision = check_dispatch_gate_at(meta, policy, **program_of)
         try:
             from otaman_core.spec_lifecycle import openspec_is_unreadable, read_openspec
 
@@ -1081,8 +1094,15 @@ def check_dispatch_allowed(
         stage = change.get("stage") or "<unset>"
 
     violations = list(getattr(decision, "violations", ()) or ())
+    # What the gate reports without refusing: an outcome not ready, a register
+    # not checked. A waiver's own notices repeat the violations listed below.
+    notes = [
+        f"[map-tasks] NOTE: change {tasks_path.parent.name!r}: {note}"
+        for note in getattr(decision, "notices", ()) or ()
+        if not any(note.endswith(v) for v in violations)
+    ]
     if not violations:
-        return True, []
+        return True, notes
 
     # Loud either way: a gate that fires silently is the defect it exists to
     # prevent (no-silent-success clause 1 — say what was refused and why).
@@ -1103,6 +1123,7 @@ def check_dispatch_allowed(
             "[map-tasks]   Fix the file, or check the stage with "
             f"`otaman spec gate {tasks_path.parent.name} --at dispatch`."
         )
+    lines += notes
     if decision.allowed and waived is not None:
         waived.extend(violations)
     if decision.allowed:
@@ -1184,7 +1205,9 @@ def main() -> int:
 
     # Dispatch gate (spec-lifecycle-enforcement D5) — BEFORE any bus write.
     waived: list[str] = []
-    may_dispatch, gate_lines = check_dispatch_allowed(tasks_path, config, waived)
+    may_dispatch, gate_lines = check_dispatch_allowed(
+        tasks_path, config, waived, program_root=project_root
+    )
     for line in gate_lines:
         print(line, file=sys.stderr)
     if not may_dispatch:

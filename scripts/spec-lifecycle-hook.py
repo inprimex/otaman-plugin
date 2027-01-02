@@ -189,6 +189,12 @@ def snapshot(tmp: Path, root: Path, state: str | None, name: str, directory: str
     try:
         config = yaml.safe_load((root / "platform.yaml").read_text(encoding="utf-8")) or {}
         config["specs"] = {**(config.get("specs") or {}), "path": "../specs"}
+        # The outcome register stays where it is: a path relative to the copy
+        # would find none, and no unknown outcome id could be refused.
+        register = ((config.get("program") or {}).get("registries") or {}).get("strategy_repo")
+        for repo in config.get("repos") or []:
+            if register and repo.get("name") == register and repo.get("path"):
+                repo["path"] = str((root / repo["path"]).resolve())
     except (OSError, UnicodeDecodeError, yaml.YAMLError, TypeError, AttributeError) as exc:
         raise NotChecked(f"{root / 'platform.yaml'} could not be read ({exc})") from exc
     (tmp / "meta").mkdir()
@@ -254,6 +260,9 @@ def run_gate(
         say(f"VIOLATION at {gate} (waived by enforcement={verdict.get('mode')}): {name!r}")
         for violation in violations:
             say(f"  - proceeding despite: {violation}")
+    for note in verdict.get("notices") or []:
+        if not any(str(note).endswith(str(v)) for v in violations):
+            say(f"NOTE at {gate}: {name!r}: {note}")
     return False
 
 

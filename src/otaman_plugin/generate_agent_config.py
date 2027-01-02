@@ -2672,11 +2672,14 @@ _SPEC_LIFECYCLE_GATE_TEMPLATE = """\
 # `otaman spec gate <change> --at merge`; this workflow is additive,
 # never the only enforcement (D2).
 #
-# The enforcement mode below is baked in at generation time from this
-# program's platform.yaml `spec_policy:` block (program layer only) —
-# re-run `otaman init --update` after changing it to regenerate. Only
-# otaman-core is checked out (sibling) since check_merge_gate is a pure
-# function; no otaman-cli or platform.yaml access needed at CI runtime.
+# The two settings below are baked in at generation time from this
+# program's platform.yaml: the enforcement mode (`spec_policy:`, program
+# layer only) and whether it declares an outcome register
+# (`program.registries.strategy_repo`). After changing either, delete this
+# file and run `otaman init --update`. Only otaman-core is checked out
+# (sibling): no otaman-cli or platform.yaml access is needed at CI runtime.
+# The register is not available here, so a missing outcome id is refused
+# and whether the id exists reads as not checked.
 name: otaman-spec-lifecycle-gate
 
 on:
@@ -2720,6 +2723,7 @@ jobs:
       - name: Run the merge gate on each touched change
         env:
           ENFORCEMENT_MODE: "{enforcement}"
+          JTBD_ENABLED: "{jtbd}"
           TOUCHED: ${{{{ steps.changes.outputs.touched }}}}
         run: |
           python3 - <<'SPEC_GATE_PYEOF'
@@ -2730,6 +2734,7 @@ jobs:
           from otaman_core.spec_lifecycle import SpecPolicy, check_merge_gate
 
           policy = SpecPolicy(enforcement=os.environ["ENFORCEMENT_MODE"])
+          jtbd = os.environ["JTBD_ENABLED"] == "true"
           touched = [c for c in os.environ.get("TOUCHED", "").splitlines() if c]
           failed = False
           for name in touched:
@@ -2738,7 +2743,7 @@ jobs:
                   continue  # legacy/unbackfilled change -- not gated until it has a stage
               with open(path, encoding="utf-8") as f:
                   data = yaml.safe_load(f) or {{}}
-              decision = check_merge_gate(data, policy)
+              decision = check_merge_gate(data, policy, jtbd_enabled=jtbd)
               for notice in decision.notices:
                   print(f"::warning file={{path}}::{{notice}}")
               if not decision.allowed:
@@ -2797,8 +2802,11 @@ def install_spec_lifecycle_ci_gate(project_root: Path, config: dict[str, Any]) -
             from otaman_core.spec_lifecycle import resolve_spec_policy
 
             policy = resolve_spec_policy(None, config.get("spec_policy"))
+            registries = (config.get("program") or {}).get("registries") or {}
             content = _SPEC_LIFECYCLE_GATE_TEMPLATE.format(
-                core_org=core_org, enforcement=policy.enforcement
+                core_org=core_org,
+                enforcement=policy.enforcement,
+                jtbd="true" if registries.get("strategy_repo") else "false",
             )
             gate_path.parent.mkdir(parents=True, exist_ok=True)
             gate_path.write_text(content, encoding="utf-8")
