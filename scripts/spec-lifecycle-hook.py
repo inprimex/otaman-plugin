@@ -254,6 +254,9 @@ def run_gate(
         say(f"VIOLATION at {gate} (waived by enforcement={verdict.get('mode')}): {name!r}")
         for violation in violations:
             say(f"  - proceeding despite: {violation}")
+    for note in verdict.get("notices") or []:
+        if not any(str(note).endswith(str(v)) for v in violations):
+            say(f"NOTE at {gate}: {name!r}: {note}")
     return False
 
 
